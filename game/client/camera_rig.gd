@@ -71,6 +71,14 @@ func follow(target: Vector3, velocity: Vector2, delta: float) -> void:
 	cam.position = dir * distance + Vector3(randf_range(-j, j), randf_range(-j, j), randf_range(-j, j))
 	cam.look_at(global_position, Vector3.UP)
 
+## Depth from the camera to the nearest and farthest sea in view (x, y).
+## y is INF when the top of the screen looks at or above the horizon.
+func sea_depths() -> Vector2:
+	var half := deg_to_rad(cam.fov * 0.5)
+	var height := sin(pitch) * distance + 2.0
+	var top := pitch - half
+	return Vector2(height / sin(minf(pitch + half, PI * 0.5)), height / sin(top) if top > 0.02 else INF) * cos(half)
+
 func jump() -> void:
 	_started = false
 

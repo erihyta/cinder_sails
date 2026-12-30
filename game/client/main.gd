@@ -87,6 +87,7 @@ func _process(delta: float) -> void:
 	rig.follow(pv.position, player.vel, delta)
 	ocean.sea_state = lerpf(0.75, 1.10, clampf(sim.wind_strength - 0.5, 0.0, 1.0)) + sim.storm * 0.55
 	ocean.advance(delta, rig.position)
+	air.fit_shadows(rig.sea_depths())
 	air.update(delta, sim, rig.position, ocean.focus())
 	land.update(air.night, player.pos)
 	_draw_rings(delta)
