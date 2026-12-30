@@ -23,12 +23,17 @@ var _mats: Array[ShaderMaterial] = []
 var _rain: GPUParticles3D
 var _drift := Vector2(0.13, 0.41)
 var _flash := 0.0
+var _max_shadow := 300.0
 var _next_flash := 4.0
 
 func setup(low: bool) -> void:
 	_sun.shadow_enabled = true
 	_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL if low else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	_sun.directional_shadow_max_distance = 190.0 if low else 300.0
+	_max_shadow = 190.0 if low else 300.0
+	_sun.directional_shadow_max_distance = _max_shadow
+	_sun.directional_shadow_fade_start = 0.9
+	_sun.shadow_bias = 0.22 # thin, curved sails speckle themselves at the default 0.1
+	_sun.shadow_normal_bias = 3.0
 	_sun.shadow_opacity = 0.85
 	add_child(_sun)
 	var sky := Sky.new()
@@ -61,6 +66,13 @@ func setup(low: bool) -> void:
 	we.environment = _env
 	add_child(we)
 	_make_rain(260 if low else 700)
+
+## Spend the whole shadow map on what the camera can see: `depths` is the nearest
+## and farthest sea in view. Zoomed out or tilted low it falls back to the limit.
+func fit_shadows(depths: Vector2) -> void:
+	var reach := minf(depths.y * 1.15, _max_shadow) # the last tenth is the fade
+	_sun.directional_shadow_max_distance = reach
+	_sun.directional_shadow_split_1 = clampf(lerpf(depths.x, reach, 0.4) / reach, 0.1, 0.9)
 
 ## Materials listed here follow the clouds and the night.
 func track(mat: ShaderMaterial) -> void:
