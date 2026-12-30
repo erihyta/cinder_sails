@@ -1,0 +1,211 @@
+class_name ShipView
+extends Node3D
+## Shows one ShipState: interpolates between sim ticks, rides the waves, braces
+## the yards, leaves a wake. Reads the sim, never writes to it.
+
+const PAINT := {
+	ShipState.Faction.PLAYER: { canvas = Color(0.95, 0.91, 0.80), flag = Color(0.16, 0.42, 0.78), device = Color(0.10, 0.27, 0.52, 0.9), index = 0 },
+	ShipState.Faction.MERCHANT: { canvas = Color(0.88, 0.80, 0.60), flag = Color(0.90, 0.72, 0.20), device = Color(0.62, 0.22, 0.12, 0.8), index = 1 },
+	ShipState.Faction.PIRATE: { canvas = Color(0.22, 0.20, 0.22), flag = Color(0.72, 0.08, 0.08), device = Color(0.80, 0.77, 0.70, 0.85), index = 2 } }
+const WAKE_LIFE := 6.0
+
+var state: ShipState
+var ocean: Ocean
+var model: ShipBuilder.Model
+var flat_pos := Vector2.ZERO
+var _tilt: Node3D
+var _fire: Node3D
+var _smoke: Node3D
+var _foam: MeshInstance3D
+var _spray: GPUParticles3D
+var _lamp: OmniLight3D
+var _run := 0.0
+var _wake := MeshInstance3D.new()
+var _wake_mesh := ImmediateMesh.new()
+var _trail: Array[Dictionary] = []
+var _set_amount := 0.0
+var _heel := 0.0
+var _recoil := 0.0
+
+func setup(s: ShipState, o: Ocean) -> void:
+	state = s
+	ocean = o
+	_tilt = Node3D.new()
+	add_child(_tilt)
+	_wake.mesh = _wake_mesh
+	_wake.top_level = true
+	_wake.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_wake.material_override = Look.wake
+	add_child(_wake)
+	_foam = MeshInstance3D.new()
+	_foam.material_override = Look.foam
+	_foam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_foam)
+	if s.faction == ShipState.Faction.PLAYER:
+		_lamp = OmniLight3D.new()
+		_lamp.light_color = Color(1.0, 0.70, 0.36)
+		_tilt.add_child(_lamp)
+	rebuild()
+
+func rebuild() -> void:
+	if model != null:
+		model.root.queue_free()
+	for fx: Node3D in [_fire, _smoke]:
+		if fx != null: fx.queue_free()
+	_fire = null
+	_smoke = null
+	model = ShipBuilder.build(state.def, PAINT[state.faction])
+	_tilt.add_child(model.root)
+	_tilt.position = Vector3.ZERO
+	_trail.clear()
+	var half := Vector2(float(state.def.length) * 0.62, float(state.def.beam) * 1.0)
+	var plane := PlaneMesh.new()
+	plane.size = half * 2.0
+	_foam.mesh = plane
+	_foam.set_instance_shader_parameter("half_size", half)
+	if _spray != null:
+		_spray.queue_free()
+	_spray = _make_spray(float(state.def.length), float(state.def.beam))
+	add_child(_spray)
+	if _lamp != null:
+		_lamp.position = Vector3(-float(state.def.length) * 0.5, ShipBuilder.deck_height(state.def) + 2.5, 0)
+		_lamp.omni_range = 9.0 + float(state.def.length) * 0.6
+
+func kick(side: float) -> void:
+	_recoil += side * 0.018
+
+func update(alpha: float, delta: float, wind_to: float, night: float, detail: bool) -> void:
+	flat_pos = state.prev_pos.lerp(state.pos, alpha)
+	var heading := lerp_angle(state.prev_heading, state.heading, alpha)
+	var fwd := Vector2.from_angle(heading)
+	var right := Vector2.from_angle(heading + PI / 2.0)
+	var L: float = state.def.length
+	var B: float = state.def.beam
+	# Average a few samples along the hull so big ships ride small waves smoothly.
+	var bow := ocean.height(flat_pos + fwd * L * 0.4)
+	var stern := ocean.height(flat_pos - fwd * L * 0.4)
+	var stbd := ocean.height(flat_pos + right * B * 0.6)
+	var port := ocean.height(flat_pos - right * B * 0.6)
+	position = Vector3(flat_pos.x, (bow + stern + stbd + port) * 0.25, flat_pos.y)
+	rotation.y = -heading
+
+	var off := angle_difference(heading, wind_to) # 0 = wind from dead astern
+	var draw := absf(sin(off)) * _set_amount
+	var turn_heel := state.rudder * clampf(state.speed / 12.0, 0.0, 1.0) * 0.10
+	_heel = lerpf(_heel, signf(sin(off)) * draw * 0.10 - turn_heel, 1.0 - exp(-2.5 * delta))
+	_recoil *= exp(-3.0 * delta)
+	_tilt.rotation = Vector3(atan2(stbd - port, B * 1.2) * -0.5 + _heel + _recoil, 0.0, atan2(bow - stern, L * 0.8) * 0.8 + state.speed * 0.0015)
+
+	# Sails.
+	var want: float = [0.0, 0.42, 0.72, 1.0][clampi(state.in_sail, 0, 3)] if state.alive else 0.0
+	_set_amount = lerpf(_set_amount, want, 1.0 - exp(-2.2 * delta))
+	var lee := signf(sin(off)) if absf(sin(off)) > 0.05 else 1.0
+	for i in model.masts.size():
+		var target: float
+		if model.square[i]:
+			target = clampf(-off * 0.5, -0.95, 0.95) # yards split the angle to the wind
+		else:
+			target = -lee * lerpf(1.05, 0.12, clampf(absf(off) / 2.4, 0.0, 1.0))
+		model.masts[i].rotation.y = lerp_angle(model.masts[i].rotation.y, target, 1.0 - exp(-1.8 * delta))
+	for sail in model.sails:
+		sail.set_instance_shader_parameter("set_amount", maxf(_set_amount, 0.06))
+		sail.set_instance_shader_parameter("billow", lee)
+		sail.set_instance_shader_parameter("damage", 1.0 - state.sail_hp)
+	model.flag.rotation.y = -off + PI
+
+	if not state.alive:
+		var t := state.dead_time
+		_tilt.position.y = -t * t * 0.17 * (0.6 + L * 0.045)
+		_tilt.rotation.z -= minf(t * 0.11, 0.7)
+		_tilt.rotation.x += t * 0.05
+	_foam.visible = state.dead_time < 3.0
+	_foam.position.y = 0.30
+	_run += state.speed * delta
+	_foam.set_instance_shader_parameter("strength", clampf(absf(state.speed) / 11.0, 0.05, 1.0))
+	_foam.set_instance_shader_parameter("run", fposmod(_run, 9.0 * 4.1 * 10.0))
+	# Bow spray: more with speed, bursting as the bow drops into a swell.
+	var plunge := clampf((ocean.height(flat_pos + fwd * L * 0.6) - bow) * 1.6, 0.0, 0.6)
+	var amount := clampf((state.speed - 5.0) / 8.0, 0.0, 0.7) + (plunge if state.speed > 4.0 else 0.0)
+	_spray.emitting = detail and state.alive and amount > 0.04
+	_spray.visible = _spray.visible or _spray.emitting
+	_spray.amount_ratio = clampf(amount, 0.05, 1.0)
+	if _lamp != null:
+		_lamp.light_energy = night * 2.2
+		_lamp.visible = night > 0.05
+	_damage_fx(B)
+	_update_wake(delta, fwd, right, L, B)
+
+func _damage_fx(B: float) -> void:
+	var ratio: float = state.hp / float(state.def.hp)
+	var deck := ShipBuilder.deck_height(state.def)
+	if ratio < 0.55 and _smoke == null:
+		_smoke = Fx.attach(_tilt, "smoke_loop", Vector3(-1, deck, 0), 0.5 + B * 0.10)
+	if ratio < 0.3 and _fire == null:
+		_fire = Fx.attach(_tilt, "fire_loop", Vector3(B * 0.4, deck, 0), 0.6 + B * 0.13)
+	if (ratio > 0.6 or state.dead_time > 4.0):
+		for fx: Node3D in [_smoke, _fire]:
+			if fx != null: fx.queue_free()
+		_smoke = null
+		_fire = null
+
+func _update_wake(delta: float, fwd: Vector2, right: Vector2, L: float, B: float) -> void:
+	for t in _trail:
+		t.age += delta
+	while not _trail.is_empty() and _trail[0].age > WAKE_LIFE:
+		_trail.pop_front()
+	var head := flat_pos + fwd * L * 0.30
+	if state.alive and (_trail.is_empty() or head.distance_to(_trail[-1].pos) > 2.2):
+		_trail.append({ pos = head, right = right, age = 0.0, power = clampf(absf(state.speed) / 9.0, 0.0, 1.0) })
+	_wake_mesh.clear_surfaces()
+	if _trail.size() < 2:
+		return
+	_wake_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+	for i in _trail.size() + 1:
+		var live := i == _trail.size()
+		var t: Dictionary = { pos = head, right = right, age = 0.0, power = _trail[-1].power } if live else _trail[i]
+		var w: float = B * 0.45 + float(t.age) * (1.3 + B * 0.16)
+		for side: float in [-1.0, 1.0]:
+			var p: Vector2 = t.pos + (t.right as Vector2) * w * side
+			_wake_mesh.surface_set_color(Color(1, 1, 1, t.power))
+			_wake_mesh.surface_set_uv(Vector2(float(t.age) / WAKE_LIFE, side * 0.5 + 0.5))
+			_wake_mesh.surface_add_vertex(Vector3(p.x, 0.0, p.y))
+	_wake_mesh.surface_end()
+
+func _make_spray(L: float, B: float) -> GPUParticles3D:
+	var p := GPUParticles3D.new()
+	p.amount = 110
+	p.visible = false
+	p.lifetime = 0.75
+	p.emitting = false
+	p.position = Vector3(L * 0.41, 0.35, 0)
+	p.visibility_aabb = AABB(Vector3(-L, -4, -L), Vector3(L * 2, 14, L * 2))
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var pm := ParticleProcessMaterial.new()
+	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	pm.emission_box_extents = Vector3(L * 0.05, 0.15, B * 0.24)
+	pm.direction = Vector3(0.35, 1.0, 0)
+	pm.spread = 58.0
+	pm.initial_velocity_min = 2.0 + L * 0.03
+	pm.initial_velocity_max = 5.0 + L * 0.06
+	pm.gravity = Vector3(0, -9.0, 0)
+	pm.inherit_velocity_ratio = 0.55
+	pm.scale_min = 0.10 + L * 0.003
+	pm.scale_max = 0.34 + L * 0.011
+	var grow := Curve.new()
+	grow.add_point(Vector2(0, 0.35))
+	grow.add_point(Vector2(0.4, 1.0))
+	grow.add_point(Vector2(1, 0.7))
+	var grow_tex := CurveTexture.new()
+	grow_tex.curve = grow
+	pm.scale_curve = grow_tex
+	var fade := Gradient.new()
+	fade.set_color(0, Color(1, 1, 1, 0.85))
+	fade.set_color(1, Color(1, 1, 1, 0.0))
+	var ramp := GradientTexture1D.new()
+	ramp.gradient = fade
+	pm.color_ramp = ramp
+	p.process_material = pm
+	var quad := QuadMesh.new()
+	quad.material = Look.spray
+	p.draw_pass_1 = quad
+	return p

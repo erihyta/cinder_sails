@@ -1,0 +1,91 @@
+class_name ShipAI
+extends RefCounted
+## Writes a ship's inputs, exactly as a remote player would.
+
+const AGGRO := 190.0
+
+static func think(s: ShipState, w: SimWorld, dt: float) -> void:
+	s.in_fire_port = false
+	s.in_fire_starboard = false
+	s.in_ability = false
+	s.ai_think -= dt
+	if s.ai_think <= 0.0:
+		s.ai_think = w.rng.randf_range(0.6, 1.1)
+		_pick_target(s, w)
+	var target: ShipState = w.ships.get(s.ai_target)
+	if target != null and (not target.alive or target.pos.distance_to(s.pos) > AGGRO * 1.5):
+		s.ai_target = 0
+		target = null
+	var want: Vector2
+	if target != null and s.faction == ShipState.Faction.PIRATE:
+		want = _fight(s, target)
+	elif target != null:
+		want = (s.pos - target.pos).normalized() # merchants run, shooting as they go
+		s.in_sail = 3
+		_shoot(s, target)
+	else:
+		if s.ai_goal == Vector2.INF or s.pos.distance_to(s.ai_goal) < 55.0:
+			s.ai_goal = _next_goal(s, w)
+		want = (s.ai_goal - s.pos).normalized()
+		s.in_sail = 2
+	_steer(s, w, _avoid_land(s, w, want))
+
+static func _pick_target(s: ShipState, w: SimWorld) -> void:
+	var best := AGGRO if s.faction == ShipState.Faction.PIRATE else 100.0
+	s.ai_target = 0
+	for o: ShipState in w.ships.values():
+		if o.alive and s.hostile_to(o) and not w.in_safe_water(o):
+			var d := s.pos.distance_to(o.pos)
+			if d < best:
+				best = d
+				s.ai_target = o.id
+
+static func _fight(s: ShipState, t: ShipState) -> Vector2:
+	var to := t.pos - s.pos
+	var dist := to.length()
+	var dir := to / maxf(dist, 0.01)
+	var ideal: float = float(s.def.range) * 0.55
+	s.in_sail = 3 if dist > ideal * 1.6 else 2
+	s.in_ability = (s.def.ability != "repair_crew" or s.hp < float(s.def.hp) * 0.6) and dist < float(s.def.range) * 1.4
+	_shoot(s, t)
+	if dist > float(s.def.range) * 1.1:
+		return dir
+	# Circle, holding the target on the beam; keep the side we are already on.
+	if absf(s.forward().cross(dir)) > 0.3:
+		s.ai_side = signf(s.forward().cross(dir))
+	var tangent := dir.rotated(-PI / 2.0 * s.ai_side)
+	return (tangent + dir * clampf((dist - ideal) / ideal, -0.9, 0.9)).normalized()
+
+static func _shoot(s: ShipState, t: ShipState) -> void:
+	var to := t.pos - s.pos
+	if to.length() > float(s.def.range):
+		return
+	s.in_aim = Vector2.INF
+	var beam := s.starboard().dot(to.normalized())
+	s.in_fire_starboard = beam > 0.88
+	s.in_fire_port = beam < -0.88
+
+static func _next_goal(s: ShipState, w: SimWorld) -> Vector2:
+	if s.faction == ShipState.Faction.MERCHANT:
+		return w.map.ports[w.rng.randi_range(0, w.map.ports.size() - 1)].pos
+	for i in 20:
+		var p := s.pos + Vector2.from_angle(w.rng.randf() * TAU) * w.rng.randf_range(120, 320)
+		if absf(p.x) < 700.0 and absf(p.y) < 700.0 and w.map.height_at(p) < -6.0:
+			return p
+	return Vector2.ZERO
+
+static func _avoid_land(s: ShipState, w: SimWorld, want: Vector2) -> Vector2:
+	var look: float = 28.0 + float(s.def.length) + s.speed * 2.2
+	# Fan out from the wanted course and take the first clear one.
+	for i in 9:
+		for side: float in ([1.0] if i == 0 else [s.ai_side, -s.ai_side]):
+			var d := want.rotated(side * i * 0.33)
+			if w.map.height_at(s.pos + d * look) < -3.2 and w.map.height_at(s.pos + d * look * 0.5) < -3.2:
+				return d
+	return w.map.downhill(s.pos)
+
+static func _steer(s: ShipState, _w: SimWorld, dir: Vector2) -> void:
+	var diff := angle_difference(s.heading, dir.angle())
+	s.in_rudder = clampf(diff * 2.2, -1.0, 1.0)
+	if absf(diff) > 1.4:
+		s.in_sail = mini(s.in_sail, 2)

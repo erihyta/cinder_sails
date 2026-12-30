@@ -1,0 +1,113 @@
+shader_type spatial;
+render_mode specular_schlick_ggx;
+// Stylised sea. No depth or screen texture reads and no compute, so phones can run
+// it. Depth comes from the baked seabed map instead of the depth buffer.
+#include "waves.gdshaderinc"
+#include "clouds.gdshaderinc"
+
+uniform sampler2D seabed : filter_linear, repeat_disable; // metres, negative = deep
+uniform sampler2D wave_tex : filter_linear_mipmap_anisotropic, repeat_enable; // rg slope, b height: a baked FFT patch
+uniform float map_size = 1600.0;
+uniform vec3 deep_color : source_color = vec3(0.022, 0.235, 0.370);
+uniform vec3 mid_color : source_color = vec3(0.030, 0.400, 0.480);
+uniform vec3 shallow_color : source_color = vec3(0.12, 0.68, 0.64);
+uniform vec3 sand_color : source_color = vec3(0.88, 0.80, 0.57);
+uniform vec3 crest_color : source_color = vec3(0.05, 0.50, 0.52);
+uniform vec3 foam_color : source_color = vec3(0.94, 0.98, 0.98);
+uniform vec3 sky_color : source_color = vec3(0.60, 0.76, 0.86);
+uniform float storm = 0.0;
+
+varying vec2 rest_xz; // where the water "is" for wave maths
+varying vec2 world_xz;
+varying float crest;
+varying vec2 wave_slope;
+
+float seabed_at(vec2 p) {
+	return textureLod(seabed, p / map_size + 0.5, 0.0).r;
+}
+
+// A chop layer: the patch turned by (c, s) and scrolled downwind. Returns slope + height.
+vec3 chop(vec2 p, vec2 cs, float size, float speed) {
+	mat2 r = mat2(vec2(cs.x, -cs.y), vec2(cs.y, cs.x));
+	vec3 t = texture(wave_tex, r * p / size - vec2(sea_time * speed / size, 0.0)).rgb;
+	return vec3((t.rg * 2.0 - 1.0) * r, t.b - 0.5);
+}
+
+void vertex() {
+	vec2 w = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
+	vec2 slope;
+	vec3 d = sea_wave(w, mix(0.35, 1.0, smoothstep(0.0, -9.0, seabed_at(w))), slope);
+	rest_xz = w;
+	world_xz = w + d.xz;
+	wave_slope = slope;
+	crest = d.y;
+	VERTEX += d;
+	NORMAL = vec3(0.0, 1.0, 0.0);
+}
+
+void fragment() {
+	vec2 p = world_xz;
+	float dist = length(VERTEX);
+	float near = 1.0 - smoothstep(60.0, 170.0, dist);
+	float far = smoothstep(140.0, 520.0, dist);
+
+	// Three turned copies at unrelated sizes: no visible tiling, detail at every zoom.
+	vec3 a = chop(p, vec2(0.80, 0.60), 71.0, 3.1);
+	vec3 b = chop(p, vec2(0.97, -0.26), 27.0, 2.0);
+	vec3 c = chop(p, vec2(0.42, 0.91), 9.5, 1.2) * near;
+	float rough = 1.0 + storm * 0.7;
+	vec2 fine = (a.xy * 0.34 + b.xy * 0.25 + c.xy * 0.20) * rough * mix(1.0, 0.45, far);
+	vec2 slope = wave_slope * 1.35 + fine;
+	vec3 n = normalize(vec3(-slope.x, 1.0, -slope.y));
+	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
+
+	vec4 s1 = texture(sea_tex, p / 23.0 + vec2(sea_time * 0.010, sea_time * 0.006) + fine * 0.05);
+	vec4 s2 = texture(sea_tex, p.yx / 9.0 - vec2(sea_time * 0.012, 0.0) + fine * 0.08);
+	float patches = texture(sea_tex, p / 410.0 + vec2(sea_time * 0.0011, 0.0)).b;
+
+	// Colour from depth, bent by the ripples.
+	float bed = seabed_at(p + fine * 9.0);
+	float depth = max(0.0, -bed);
+	float t = clamp(depth / 11.0, 0.0, 1.0);
+	vec3 col = mix(shallow_color, mid_color, smoothstep(0.06, 0.55, t));
+	col = mix(col, deep_color, smoothstep(0.45, 1.0, t));
+	// Reefs: dark coral heads on the shelf, seen through the water.
+	float reef = smoothstep(0.60, 0.74, texture(sea_tex, p / 118.0).b) * smoothstep(0.35, 0.62, texture(sea_tex, p / 37.0).r * 0.6 + s1.g * 0.25 + 0.12);
+	reef *= smoothstep(1.0, 2.4, depth) * (1.0 - smoothstep(5.5, 9.0, depth));
+	col = mix(col, vec3(0.075, 0.20, 0.155), reef * 0.62);
+	// Sunlit sand with caustics in the last couple of metres.
+	float clear = 1.0 - smoothstep(0.0, 2.4, depth);
+	col = mix(col, sand_color * 0.86, clear * 0.55);
+	float net = texture(sea_tex, p / 26.0 + vec2(sea_time * 0.018, 0.0)).a * texture(sea_tex, p.yx / 21.0 + vec2(0.0, sea_time * 0.021)).a;
+	col += vec3(0.95, 1.0, 0.85) * net * 0.75 * (1.0 - smoothstep(0.8, 6.5, depth)) * (1.0 - night) * near;
+
+	// Slow variation, and light glowing through the upper part of each swell.
+	col *= mix(0.86, 1.13, patches);
+	float lift = crest / max(sea_state, 0.2) + (a.z + b.z * 0.6) * 0.55;
+	col = mix(col, crest_color, smoothstep(0.15, 1.75, lift) * 0.42 * t);
+	col *= mix(1.0, 0.90, smoothstep(0.0, -1.3, lift) * t);
+
+	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 4.0);
+	col = mix(col, sky_color, clamp(fres * 0.75, 0.0, 0.75));
+
+	// Whitecaps break on the steep tops only, thickest first, and trail into lace.
+	float lace = s1.r * 0.62 + s2.r * 0.38;
+	float breaking = lift * 0.50 + dot(fine, vec2(0.8, 0.6)) * 0.9 + (patches - 0.5) * 0.55 + storm * 0.42 - 0.62;
+	float cap = smoothstep(0.0, 0.55, breaking);
+	float foam = smoothstep(1.0 - cap * 0.75, 1.12 - cap * 0.55, lace) * smoothstep(0.0, 0.12, cap);
+	foam = max(foam, smoothstep(0.80, 0.97, lace) * smoothstep(-0.30, 0.15, breaking) * 0.35);
+
+	// Shore: a wash that climbs and drains, then rolling lines that thin out to sea.
+	float wash = -seabed_at(p) + crest * 0.30 + sin(sea_time * 0.55 + patches * 9.0 + s1.b * 2.0) * 0.16;
+	float ring = fract(wash * 0.42 + sea_time * 0.10 + s1.b * 0.35);
+	float line = smoothstep(0.55, 0.97, ring) * (1.0 - smoothstep(0.97, 1.0, ring));
+	float shore = 1.0 - smoothstep(0.6, 6.0, wash);
+	foam = max(foam, smoothstep(0.62, 0.95, lace * 0.62 + line * 0.55) * shore);
+	foam = max(foam, smoothstep(0.75, 0.15, wash + (lace - 0.5) * 0.7));
+
+	float light = cloud_light(p);
+	ALBEDO = mix(col, foam_color, foam * 0.94) * light;
+	ROUGHNESS = mix(mix(0.20, 0.36, far), 0.9, foam);
+	SPECULAR = mix(0.5, 0.1, foam) * light;
+	EMISSION = col * mix(0.10, 0.055, night) * (1.0 - foam);
+}

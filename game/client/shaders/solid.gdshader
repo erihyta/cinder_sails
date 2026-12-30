@@ -1,0 +1,29 @@
+shader_type spatial;
+render_mode cull_disabled;
+// Painted solids: buildings, plants, rocks, hulls.
+// COLOR.rgb = paint (sRGB); COLOR.a below 0.5 = window or lantern, lit at night.
+// UV = plank/stone texture coordinates in metres (0,0 for none); UV2.x = how much the wind moves it.
+#include "clouds.gdshaderinc"
+global uniform float sea_time;
+uniform sampler2D ground_tex : filter_linear_mipmap_anisotropic, repeat_enable; // a = planks
+uniform float planks = 0.0;
+varying vec2 wp;
+
+void vertex() {
+	vec3 w = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	wp = w.xz;
+	float gust = sin(sea_time * 1.7 + wp.x * 0.11 + wp.y * 0.07) * 0.6 + sin(sea_time * 3.9 + wp.x * 0.5) * 0.25;
+	VERTEX.xz += vec2(0.8, 0.5) * gust * UV2.x * 0.22;
+}
+
+void fragment() {
+	vec3 c = pow(COLOR.rgb, vec3(2.2));
+	float lamp = step(COLOR.a, 0.5);
+	if (planks > 0.0) {
+		c *= mix(1.0, texture(ground_tex, UV).a * 1.18, planks * (1.0 - lamp));
+	}
+	ALBEDO = c * cloud_light(wp);
+	ROUGHNESS = 0.85;
+	SPECULAR = 0.25;
+	EMISSION = lamp * vec3(1.0, 0.62, 0.24) * (0.15 + night * 2.6);
+}

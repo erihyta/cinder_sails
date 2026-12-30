@@ -1,0 +1,142 @@
+extends SceneTree
+## Plays scripted moments and saves screenshots, then frame times.
+## godot --path game --script res://tests/shots.gd -- nosave out=<folder> [only=a,b]
+
+var out := "user://"
+var only := PackedStringArray()
+var g: Node3D
+
+func _init() -> void:
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("out="): out = a.substr(4)
+		if a.begins_with("only="): only = a.substr(5).split(",")
+	run.call_deferred()
+
+func wait(t: float) -> void:
+	await create_timer(t).timeout
+
+func snap(name: String) -> void:
+	await RenderingServer.frame_post_draw
+	root.get_texture().get_image().save_png(out.path_join(name + ".png"))
+
+func key(k: Key, hold: float) -> void:
+	for down: bool in [true, false]:
+		var e := InputEventKey.new()
+		e.physical_keycode = k; e.keycode = k; e.pressed = down
+		Input.parse_input_event(e)
+		await wait(hold if down else 0.08)
+
+func want(n: String) -> bool:
+	return only.is_empty() or only.has(n)
+
+func place(pos: Vector2, heading: float) -> void:
+	g.player.pos = pos; g.player.prev_pos = pos; g.player.heading = heading; g.player.prev_heading = heading
+	g.player.vel = Vector2.ZERO
+	g.views[g.player.id]._trail.clear()
+	g.rig.jump()
+
+func foe(id: String, off: Vector2, heading: float, faction := ShipState.Faction.PIRATE) -> ShipState:
+	var s: ShipState = g.sim.add_ship(id, faction, g.player.pos + off, heading, false)
+	return s
+
+func refit(id: String) -> void:
+	g.player.setup(id)
+	g.views[g.player.id].rebuild()
+
+## Freeze the sky at an hour and a storm strength (both follow the sim clock otherwise).
+func sky(hour: float, storm: float) -> void:
+	g.sim.time = (PI * 0.5 + 1.9) / 0.0105 if storm > 0.5 else 0.0
+	g.sim.hour = hour
+
+func run() -> void:
+	g = load("res://client/main.tscn").instantiate()
+	root.add_child(g)
+	await process_frame
+	print("renderer: ", RenderingServer.get_current_rendering_method(), " on ", RenderingServer.get_video_adapter_name())
+	var p: ShipState = g.player
+	await wait(1.0)
+	if want("input"):
+		place(Vector2(-60, 20), 0.3)
+		var h0: float = p.heading
+		await key(KEY_W, 0.1); await key(KEY_W, 0.1)
+		var sail_ok := p.in_sail == 2
+		await wait(2.0); await key(KEY_D, 1.0)
+		var turn_ok := angle_difference(h0, p.heading) > 0.2 and p.speed > 2.0
+		var yaw0: float = g.rig.yaw
+		await key(KEY_RIGHT, 0.4); await key(KEY_E, 0.2)
+		print("input: W sail %s, D steer %s, arrows camera %s, E fire %s" % [sail_ok, turn_ok, absf(g.rig.yaw - yaw0) > 0.2, p.reload_starboard > 0.0])
+		await key(KEY_S, 0.1)
+		print("input: S reefs %s" % (p.in_sail == 1))
+	if want("harbour"):
+		g.rig.set_view(0.5, 42, 95)
+		await wait(0.8); await snap("harbour")
+	if want("moods"):
+		place(Vector2(-90, 0), 0.3); p.in_sail = 3; p.speed = 11.0
+		g.rig.set_view(0.5, 38, 95)
+		for m: Array in [["dawn", 6.6, 0.0], ["dusk", 18.4, 0.0], ["night", 23.0, 0.0], ["storm", 14.0, 1.0]]:
+			sky(m[1], m[2]); place(Vector2(-90, 0), 0.3); p.speed = 11.0
+			await wait(1.6); await snap(m[0])
+		sky(9.5, 0.0)
+	if want("island"):
+		place(g.sim.map.ports[2].pos + Vector2(20, 0), 0.3)
+		g.rig.set_view(PI + 0.5, 34, 120); g.rig.position = Vector3.ZERO
+		await wait(1.0); await snap("island")
+	if want("sail"):
+		place(Vector2(-60, 20), 0.3); p.in_sail = 3; p.speed = 11.0
+		g.rig.set_view(0.9, 48, 70)
+		await wait(5.0); await snap("sail")
+	if want("close"):
+		place(Vector2(-60, 20), 0.3); p.in_sail = 3; p.speed = 10.0
+		g.rig.set_view(2.3, 26, 36)
+		await wait(2.5); await snap("close")
+	if want("battle"):
+		refit("valiant"); place(Vector2(-40, 30), 0.1); p.in_sail = 2; p.speed = 8.0
+		var a := foe("resolve", Vector2(6, 48), 0.1); a.in_sail = 2; a.speed = 8.0
+		var b := foe("bulwark", Vector2(-30, -58), 0.2); b.in_sail = 2; b.speed = 7.0; b.hp = 300
+		g.rig.set_view(0.6, 50, 105)
+		await wait(1.2)
+		for s: ShipState in [a, b]: s.in_fire_port = true; s.in_fire_starboard = true
+		g.fire_port = true; g.fire_starboard = true
+		await wait(0.55); await snap("battle1")
+		await wait(0.75); await snap("battle2")
+		a.hp = 1.0
+		await wait(6.6); await snap("battle3")
+		g.fire_port = false; g.fire_starboard = false
+	if want("guns"):
+		refit("resolve"); place(Vector2(-40, 30), 0.1); p.in_sail = 2; p.speed = 8.0
+		var c := foe("wayfarer", Vector2(8, 26), 0.1); c.in_sail = 2; c.speed = 8.0
+		g.rig.set_view(0.5, 42, 58)
+		await wait(1.0)
+		g.fire_starboard = true
+		for i in 4:
+			await wait(0.22); await snap("guns%d" % i)
+		g.fire_starboard = false
+	if want("fleet"):
+		place(Vector2(-50, 10), 0.6); p.in_sail = 2; g.sim.wind_to = 0.6
+		var x := 0
+		for id: String in ["kestrel", "marigold", "sandpiper", "resolve", "harvest", "bulwark", "anvil", "tempest"]:
+			var s := foe(id, Vector2(-45 + (x % 4) * 32, -34 + (x / 4) * 62), 0.6, ShipState.Faction.PLAYER); s.in_sail = 3; s.speed = 6.0; x += 1
+		g.rig.set_view(0.2, 46, 120)
+		await wait(2.0); await snap("fleet")
+	if want("port"):
+		place(g.sim.map.ports[0].pos, 1.0); p.gold = 1200; p.xp = 200; p.in_sail = 0; p.speed = 0.0
+		await wait(0.4); g.hud.toggle_port(); await wait(0.3); await snap("port"); g.hud.toggle_port()
+	if want("big"):
+		refit("colossus"); place(Vector2(-60, 20), 0.3); p.in_sail = 3; p.speed = 7.0
+		foe("majesty", Vector2(20, 50), 0.3, ShipState.Faction.PLAYER).in_sail = 3
+		foe("kestrel", Vector2(10, -34), 0.3, ShipState.Faction.PLAYER).in_sail = 3
+		g.rig.set_view(0.7, 38, 110)
+		await wait(2.0); await snap("big")
+	if want("perf"):
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+		place(Vector2(-60, 20), 0.3); p.in_sail = 3
+		g.rig.set_view(0.9, 48, 90)
+		await wait(0.7)
+		var n := 0
+		var worst := 0.0
+		var t0 := Time.get_ticks_usec(); var last := t0
+		while Time.get_ticks_usec() - t0 < 3000000:
+			await process_frame
+			var now := Time.get_ticks_usec(); worst = maxf(worst, (now - last) / 1000.0); last = now; n += 1
+		print("perf: avg %.2f ms, worst %.1f ms, %d draw calls, %dk primitives" % [3000.0 / n, worst, RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME) / 1000])
+	quit()

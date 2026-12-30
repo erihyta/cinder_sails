@@ -1,0 +1,464 @@
+class_name SimWorld
+extends RefCounted
+## The whole game, in 2D, with no nodes, no physics server and no rendering.
+## A client runs one in-process for single player; a dedicated server can run the
+## same class headless and send snapshots. Visuals learn about one-off things
+## through `events`, which the client drains after each step.
+
+const TICK := 1.0 / 30.0
+const HALF := WorldMap.SIZE / 2.0
+const DAY := 780.0
+const BALL_SPEED := 58.0
+const MORTAR_SPEED := 42.0
+const SAFE_RADIUS := 85.0
+const PIRATES := 11
+const MERCHANTS := 7
+const ABILITY_TIME := { press_sail = 6.0, rapid_fire = 8.0, repair_crew = 8.0, brace = 6.0, mortar = 0.0 }
+const ABILITY_CD := { press_sail = 22.0, rapid_fire = 28.0, repair_crew = 40.0, brace = 26.0, mortar = 9.0 }
+
+var map: WorldMap
+var rng := RandomNumberGenerator.new()
+var time := 0.0
+var wind_to := 0.6 ## direction the wind blows towards
+var wind_strength := 1.0
+var hour := 9.0 ## time of day; a full day lasts DAY seconds, nights run twice as fast
+var storm := 0.0 ## 0 fair .. 1 full storm
+var ships := {} ## id -> ShipState
+var shots: Array[Dictionary] = []
+var crates: Array[Dictionary] = []
+var events: Array[Dictionary] = []
+var _queue: Array[Dictionary] = [] ## guns of a rolling broadside still to go off
+var _next_id := 1
+
+func _init(p_seed := 7) -> void:
+	map = WorldMap.new(p_seed)
+	rng.seed = p_seed
+
+func add_ship(ship_id: String, faction: ShipState.Faction, pos: Vector2, heading := 0.0, ai := true) -> ShipState:
+	var s := ShipState.new()
+	s.id = _next_id
+	_next_id += 1
+	s.setup(ship_id)
+	s.faction = faction
+	s.pos = pos
+	s.prev_pos = pos
+	s.heading = heading
+	s.prev_heading = heading
+	s.ai = ai
+	ships[s.id] = s
+	events.append({ type = "spawn", ship = s.id })
+	return s
+
+func populate() -> void:
+	for i in PIRATES:
+		_spawn_npc(ShipState.Faction.PIRATE)
+	for i in MERCHANTS:
+		_spawn_npc(ShipState.Faction.MERCHANT)
+
+func _spawn_npc(faction: ShipState.Faction) -> void:
+	for i in 60:
+		var p := Vector2(rng.randf_range(-680, 680), rng.randf_range(-680, 680))
+		if map.height_at(p) > -9.0:
+			continue
+		var clear := true
+		for s: ShipState in ships.values():
+			if s.pos.distance_to(p) < (220.0 if s.faction == ShipState.Faction.PLAYER else 60.0):
+				clear = false
+		if faction == ShipState.Faction.PIRATE and p.distance_to(map.nearest_port(p).pos) < SAFE_RADIUS * 1.6:
+			clear = false
+		if not clear:
+			continue
+		# Waters get rougher away from the middle of the map.
+		var danger := clampf(p.length() / 620.0 + rng.randf_range(-0.25, 0.2), 0.0, 1.0)
+		var rate := 7 if danger < 0.5 else (6 if danger < 0.88 else 5)
+		var pick: Array[Dictionary] = ShipCatalog.playable().filter(func(d: Dictionary) -> bool:
+			return int(d.rate) == rate and (d.cls == "trader") == (faction == ShipState.Faction.MERCHANT))
+		if pick.is_empty():
+			pick = [ShipCatalog.by_id("harvest")]
+		var s := add_ship(pick[rng.randi_range(0, pick.size() - 1)].id, faction, p, rng.randf() * TAU)
+		s.ai_side = 1.0 if rng.randf() < 0.5 else -1.0
+		return
+
+func in_safe_water(s: ShipState) -> bool:
+	return s.pos.distance_to(map.nearest_port(s.pos).pos) < SAFE_RADIUS and s.since_hit > 4.0
+
+func step() -> void:
+	var dt := TICK
+	time += dt
+	wind_to = 0.6 + sin(time * 0.011) * 1.1 + sin(time * 0.037 + 1.3) * 0.3
+	hour = fposmod(hour + dt * 24.0 / DAY * (2.0 if hour > 20.0 or hour < 5.0 else 0.85), 24.0)
+	storm = smoothstep(0.55, 0.92, 0.5 + 0.5 * sin(time * 0.0105 - 1.9))
+	wind_strength = 1.0 + sin(time * 0.05) * 0.15 + sin(time * 0.31) * 0.05 + storm * 0.35
+	for s: ShipState in ships.values():
+		s.prev_pos = s.pos
+		s.prev_heading = s.heading
+		if not s.alive:
+			s.dead_time += dt
+			s.vel *= 0.96
+			s.pos += s.vel * dt
+			continue
+		if s.ai:
+			ShipAI.think(s, self, dt)
+		_move(s, dt)
+		_timers(s, dt)
+		_guns(s)
+	_collide_ships()
+	_fire_queue(dt)
+	_move_shots(dt)
+	_crates(dt)
+	_cleanup()
+
+# --- Movement ---------------------------------------------------------------
+
+func _move(s: ShipState, dt: float) -> void:
+	var d := s.def
+	var sail := clampi(s.in_sail, 0, 3)
+	var eff := Sailing.efficiency(Sailing.off_wind_degrees(s.heading, wind_to), Sailing.square_share(d.rig))
+	var load_factor := 1.0 - 0.12 * float(s.cargo_used()) / maxf(1.0, d.cargo)
+	var top: float = float(d.speed) * eff * Sailing.SAIL_POWER[sail] * lerpf(1.0, wind_strength, 0.6) * lerpf(0.45, 1.0, s.sail_hp) * load_factor
+	if s.ability_time > 0.0 and d.ability == "press_sail":
+		top *= 1.45
+	if sail == 0 and s.in_reverse:
+		top = -1.8
+	var small := (float(d.rate) - 1.0) / 6.0 # 1 for rate VII, 0 for rate I
+	var accel := lerpf(1.6, 3.6, small)
+	if top < s.speed:
+		accel *= 0.75
+	s.speed = move_toward(s.speed, top, accel * dt)
+	s.rudder = move_toward(s.rudder, clampf(s.in_rudder, -1.0, 1.0), lerpf(1.6, 3.2, small) * dt)
+	# Ships need way on to answer the helm, and turn a little tighter under less sail.
+	var way := 0.32 + 0.68 * clampf(absf(s.speed) / (float(d.speed) * 0.5), 0.0, 1.0)
+	var turn := deg_to_rad(float(d.turn)) * way * (0.82 if sail == 3 else 1.0)
+	s.heading = wrapf(s.heading + s.rudder * turn * dt, -PI, PI)
+	s.speed *= 1.0 - 0.22 * absf(s.rudder) * dt
+	# Momentum: forward follows sail power, sideways slip bleeds off slowly.
+	var side := s.starboard()
+	var slip := s.vel.dot(side) * exp(-1.9 * dt)
+	s.vel = s.forward() * s.speed + side * slip
+	s.pos += s.vel * dt
+	# Edge of the map: a current that carries you back.
+	for axis in 2:
+		var over := absf(s.pos[axis]) - (HALF - 60.0)
+		if over > 0.0:
+			s.pos[axis] -= signf(s.pos[axis]) * minf(over, 30.0) * 0.6 * dt
+			s.pos[axis] = clampf(s.pos[axis], -HALF + 5.0, HALF - 5.0)
+	_ground(s, dt)
+
+func _ground(s: ShipState, dt: float) -> void:
+	s.ground_cd = maxf(0.0, s.ground_cd - dt)
+	var draft: float = 0.7 + float(s.def.length) * 0.03
+	var half: float = float(s.def.length) * 0.45
+	for along: float in [half, 0.0, -half]:
+		var p := s.pos + s.forward() * along
+		var depth := map.height_at(p) + draft
+		if depth > 0.0:
+			s.pos += map.downhill(p) * minf(depth * 4.0 + 2.0, 14.0) * dt
+			if absf(s.speed) > 3.0 and s.ground_cd <= 0.0:
+				s.ground_cd = 1.5
+				_damage(s, absf(s.speed) * 4.0, 0.0, 0)
+				events.append({ type = "ground", ship = s.id, pos = p })
+			s.speed = move_toward(s.speed, 0.0, 20.0 * dt)
+
+func _collide_ships() -> void:
+	var list: Array = ships.values()
+	for i in list.size():
+		var a: ShipState = list[i]
+		if not a.alive:
+			continue
+		for j in range(i + 1, list.size()):
+			var b: ShipState = list[j]
+			if not b.alive:
+				continue
+			var reach: float = (float(a.def.length) + float(b.def.length)) * 0.5
+			if a.pos.distance_squared_to(b.pos) > reach * reach:
+				continue
+			var ha: Vector2 = a.forward() * float(a.def.length) * 0.38
+			var hb: Vector2 = b.forward() * float(b.def.length) * 0.38
+			var c := Geometry2D.get_closest_points_between_segments(a.pos - ha, a.pos + ha, b.pos - hb, b.pos + hb)
+			var gap := c[0].distance_to(c[1])
+			var min_gap: float = (float(a.def.beam) + float(b.def.beam)) * 0.5
+			if gap >= min_gap:
+				continue
+			var n := (c[1] - c[0]) / gap if gap > 0.01 else (b.pos - a.pos).normalized()
+			var ma: float = a.def.hp
+			var mb: float = b.def.hp
+			var push := (min_gap - gap) * 0.5
+			a.pos -= n * push * mb / (ma + mb) * 2.0
+			b.pos += n * push * ma / (ma + mb) * 2.0
+			var closing := (a.vel - b.vel).dot(n)
+			if closing > 2.5 and a.ground_cd <= 0.0 and b.ground_cd <= 0.0:
+				a.ground_cd = 1.2
+				b.ground_cd = 1.2
+				a.speed *= 0.5
+				b.speed *= 0.6
+				if a.hostile_to(b):
+					_damage(a, closing * 7.0 * mb / ma, 0.0, b.id)
+					_damage(b, closing * 7.0 * ma / mb, 0.0, a.id)
+				events.append({ type = "ram", pos = (c[0] + c[1]) * 0.5 })
+
+# --- Guns -------------------------------------------------------------------
+
+func _timers(s: ShipState, dt: float) -> void:
+	var rapid := 2.0 if s.ability_time > 0.0 and s.def.ability == "rapid_fire" else 1.0
+	s.reload_port = maxf(0.0, s.reload_port - dt * rapid)
+	s.reload_starboard = maxf(0.0, s.reload_starboard - dt * rapid)
+	s.ability_cd = maxf(0.0, s.ability_cd - dt)
+	s.since_hit += dt
+	if s.ability_time > 0.0:
+		s.ability_time = maxf(0.0, s.ability_time - dt)
+		if s.def.ability == "repair_crew":
+			s.hp = minf(s.def.hp, s.hp + float(s.def.hp) * 0.25 / 8.0 * dt)
+	if s.since_hit > 8.0:
+		s.sail_hp = minf(1.0, s.sail_hp + 0.03 * dt)
+		s.hp = minf(s.def.hp, s.hp + float(s.def.hp) * 0.004 * dt)
+	if s.in_ability and s.ability_cd <= 0.0:
+		if s.def.ability == "mortar":
+			_fire_mortar(s)
+		else:
+			s.ability_time = ABILITY_TIME[s.def.ability]
+			s.ability_cd = ABILITY_CD[s.def.ability]
+			events.append({ type = "ability", ship = s.id, ability = s.def.ability })
+
+func _guns(s: ShipState) -> void:
+	if s.in_fire_port and s.reload_port <= 0.0:
+		s.reload_port = s.def.reload
+		_queue_broadside(s, -1.0)
+	if s.in_fire_starboard and s.reload_starboard <= 0.0:
+		s.reload_starboard = s.def.reload
+		_queue_broadside(s, 1.0)
+
+func _queue_broadside(s: ShipState, side: float) -> void:
+	var n := int(s.def.guns)
+	var aim := s.in_aim
+	if aim == Vector2.INF:
+		aim = auto_aim(s, side)
+	for i in n:
+		_queue.append({ t = i * minf(0.07, 0.8 / n) + rng.randf() * 0.03, ship = s.id, side = side, along = (float(i) + 0.5) / n - 0.5, aim = aim, ammo = s.in_ammo })
+
+## Leads the nearest enemy that this side can bear on; otherwise straight abeam.
+func auto_aim(s: ShipState, side: float) -> Vector2:
+	var beam := s.starboard() * side
+	var best := float(s.def.range) * 1.1
+	var aim := s.pos + beam * float(s.def.range) * 0.8
+	for o: ShipState in ships.values():
+		if o.alive and s.hostile_to(o):
+			var to := o.pos - s.pos
+			var dist := to.length()
+			if dist < best and beam.dot(to / maxf(dist, 0.01)) > 0.7:
+				best = dist
+				aim = o.pos + (o.vel - s.vel * 0.3) * (dist / BALL_SPEED)
+	return aim
+
+func _fire_queue(dt: float) -> void:
+	for i in range(_queue.size() - 1, -1, -1):
+		var q := _queue[i]
+		q.t -= dt
+		if q.t > 0.0:
+			continue
+		_queue.remove_at(i)
+		var s: ShipState = ships.get(q.ship)
+		if s == null or not s.alive:
+			continue
+		var beam: Vector2 = s.starboard() * float(q.side)
+		var from: Vector2 = s.pos + s.forward() * float(q.along) * float(s.def.length) * 0.62 + beam * float(s.def.beam) * 0.5
+		var to: Vector2 = q.aim - s.pos
+		var off := clampf(beam.angle_to(to), -0.6, 0.6)
+		var dir := beam.rotated(off + rng.randfn(0.0, 0.022))
+		var dist := clampf(to.length() * rng.randf_range(0.94, 1.06), 14.0, s.def.range)
+		var height := 1.4 + float(s.def.length) * 0.05
+		_shoot(s, from, dir, dist, BALL_SPEED, height, dist * 0.06, s.def.ball, 0.0, int(q.ammo))
+		events.append({ type = "cannon", ship = s.id, pos = from, dir = dir, height = height })
+
+func _fire_mortar(s: ShipState) -> void:
+	var m: Dictionary = s.def.mortar
+	var aim := s.in_aim
+	if aim == Vector2.INF:
+		var t := _nearest_enemy(s, m.range)
+		if t == null:
+			return
+		aim = t.pos + t.vel * (t.pos.distance_to(s.pos) / MORTAR_SPEED)
+	var to := aim - s.pos
+	var dist := clampf(to.length(), m.min_range, m.range)
+	s.ability_cd = m.reload
+	_shoot(s, s.pos, to.normalized(), dist, MORTAR_SPEED, 3.0, dist * 0.42, m.damage, m.radius, ShipState.Ammo.ROUND)
+	events.append({ type = "mortar", ship = s.id, pos = s.pos, target = s.pos + to.normalized() * dist, time = dist / MORTAR_SPEED, radius = m.radius })
+
+func _nearest_enemy(s: ShipState, within: float) -> ShipState:
+	var best: ShipState = null
+	for o: ShipState in ships.values():
+		if o.alive and s.hostile_to(o):
+			var d := o.pos.distance_to(s.pos)
+			if d < within:
+				within = d
+				best = o
+	return best
+
+func _shoot(s: ShipState, from: Vector2, dir: Vector2, dist: float, speed: float, h0: float, arc: float, dmg: float, radius: float, ammo: int) -> void:
+	shots.append({ id = _next_id, owner = s.id, from = from, pos = from, prev = from, dir = dir, dist = dist, speed = speed, h0 = h0, arc = arc, h = h0, prev_h = h0, t = 0.0, dmg = dmg, radius = radius, ammo = ammo })
+	_next_id += 1
+
+func _move_shots(dt: float) -> void:
+	for i in range(shots.size() - 1, -1, -1):
+		var b := shots[i]
+		b.t += dt * b.speed / b.dist
+		b.prev = b.pos
+		b.prev_h = b.h
+		b.pos = b.from + b.dir * b.dist * b.t
+		b.h = b.h0 * (1.0 - b.t) + 4.0 * b.arc * b.t * (1.0 - b.t)
+		var gone := false
+		if b.radius > 0.0:
+			if b.t >= 1.0:
+				_blast(b)
+				gone = true
+		else:
+			var hit := _ball_hit(b)
+			if hit != null:
+				var chain: bool = b.ammo == ShipState.Ammo.CHAIN
+				_damage(hit, float(b.dmg) * (0.3 if chain else 1.0), 0.028 * 1600.0 / float(hit.def.hp) if chain else 0.004, b.owner)
+				events.append({ type = "hit", pos = b.pos, height = b.h, dir = b.dir, ship = hit.id, by = b.owner })
+				gone = true
+			elif b.t >= 1.0 or map.height_at(b.pos) > b.h:
+				events.append({ type = "splash" if map.height_at(b.pos) < 0.0 else "dust", pos = b.pos, size = 1.0 })
+				gone = true
+		if gone:
+			shots.remove_at(i)
+
+func _ball_hit(b: Dictionary) -> ShipState:
+	var shooter: ShipState = ships.get(b.owner)
+	for s: ShipState in ships.values():
+		if not s.alive or s.id == b.owner:
+			continue
+		var rel: Vector2 = b.pos - s.pos
+		var half: float = float(s.def.length) * 0.5
+		if rel.length_squared() > half * half or b.h > 2.4 + float(s.def.length) * 0.09:
+			continue
+		if shooter != null and not shooter.hostile_to(s):
+			continue # no friendly fire
+		if absf(rel.dot(s.starboard())) < float(s.def.beam) * 0.5 + 0.6:
+			return s
+	return null
+
+func _blast(b: Dictionary) -> void:
+	events.append({ type = "blast", pos = b.pos, radius = b.radius, water = map.height_at(b.pos) < 0.0 })
+	var shooter: ShipState = ships.get(b.owner)
+	for s: ShipState in ships.values():
+		if not s.alive or shooter == null or not shooter.hostile_to(s):
+			continue
+		var d := maxf(0.0, s.pos.distance_to(b.pos) - float(s.def.beam) * 0.5)
+		if d < b.radius:
+			_damage(s, float(b.dmg) * lerpf(1.0, 0.4, d / b.radius), 0.08, b.owner)
+
+func _damage(s: ShipState, amount: float, sail: float, by: int) -> void:
+	if not s.alive:
+		return
+	if by != 0:
+		amount = maxf(amount * 0.35, amount - float(s.def.armor))
+		s.last_hit_by = by
+		s.since_hit = 0.0
+	if s.ability_time > 0.0 and s.def.ability == "brace":
+		amount *= 0.4
+	s.hp -= amount
+	s.sail_hp = maxf(0.0, s.sail_hp - sail)
+	if s.hp <= 0.0:
+		_sink(s)
+
+func _sink(s: ShipState) -> void:
+	s.hp = 0.0
+	s.alive = false
+	s.in_sail = 0
+	s.dead_time = 0.0
+	var killer: ShipState = ships.get(s.last_hit_by)
+	var xp := 30 + (7 - int(s.def.rate)) * 45
+	if killer != null and s.since_hit < 20.0 and not killer.ai:
+		killer.xp += xp
+	events.append({ type = "sink", ship = s.id, pos = s.pos, by = s.last_hit_by, xp = xp })
+	if s.ai:
+		for i in 2 + (7 - int(s.def.rate)):
+			crates.append({ id = _next_id, pos = s.pos + Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(2, 9), gold = rng.randi_range(25, 60), life = 90.0 })
+			_next_id += 1
+
+# --- Loot, ports, upkeep ----------------------------------------------------
+
+func _crates(dt: float) -> void:
+	for i in range(crates.size() - 1, -1, -1):
+		var c := crates[i]
+		c.life -= dt
+		var taken := false
+		for s: ShipState in ships.values():
+			if s.alive and not s.ai:
+				var d: float = s.pos.distance_to(c.pos)
+				if d < 22.0:
+					c.pos = (c.pos as Vector2).move_toward(s.pos, 16.0 * dt)
+				if d < float(s.def.beam) * 0.5 + 3.0:
+					s.gold += int(c.gold)
+					events.append({ type = "loot", ship = s.id, pos = c.pos, gold = c.gold })
+					taken = true
+					break
+		if taken or c.life <= 0.0:
+			crates.remove_at(i)
+
+func _cleanup() -> void:
+	for s: ShipState in ships.values():
+		if s.ai and not s.alive and s.dead_time > 8.0:
+			ships.erase(s.id)
+			events.append({ type = "remove", ship = s.id })
+			_spawn_npc(s.faction)
+
+## The port this ship may trade with right now, or an empty dictionary.
+func port_in_reach(s: ShipState) -> Dictionary:
+	var p := map.nearest_port(s.pos)
+	return p if s.alive and s.pos.distance_to(p.pos) < 34.0 else {}
+
+func trade(s: ShipState, good: String, amount: int) -> bool:
+	var port := port_in_reach(s)
+	if port.is_empty() or not WorldMap.GOODS.has(good):
+		return false
+	var price: int = port.prices[good]
+	var held: int = s.cargo.get(good, 0)
+	if amount > 0:
+		amount = mini(amount, mini(int(s.def.cargo) - s.cargo_used(), s.gold / price))
+	else:
+		amount = maxi(amount, -held)
+	if amount == 0:
+		return false
+	s.gold -= amount * price
+	s.cargo[good] = held + amount
+	if amount < 0:
+		s.xp += -amount / 4
+	return true
+
+func repair_cost(s: ShipState) -> int:
+	return ceili((float(s.def.hp) - s.hp) * 0.12 + (1.0 - s.sail_hp) * 40.0)
+
+func repair(s: ShipState) -> bool:
+	var cost := repair_cost(s)
+	if port_in_reach(s).is_empty() or cost <= 0 or s.gold < cost:
+		return false
+	s.gold -= cost
+	s.hp = s.def.hp
+	s.sail_hp = 1.0
+	return true
+
+func buy_ship(s: ShipState, ship_id: String) -> bool:
+	if port_in_reach(s).is_empty() or not ShipCatalog.has(ship_id) or s.def.id == ship_id:
+		return false
+	var d := ShipCatalog.by_id(ship_id)
+	if d.status != "playable" or s.gold < int(d.cost) or s.xp < int(d.xp) or s.cargo_used() > int(d.cargo):
+		return false
+	s.gold -= int(d.cost)
+	s.setup(ship_id)
+	events.append({ type = "refit", ship = s.id })
+	return true
+
+func respawn(s: ShipState) -> void:
+	var port := map.nearest_port(s.pos)
+	s.setup(s.def.id)
+	s.gold = int(s.gold * 0.85)
+	s.cargo.clear()
+	s.pos = port.pos
+	s.prev_pos = s.pos
+	s.vel = Vector2.ZERO
+	s.speed = 0.0
+	s.heading = (port.dir as Vector2).angle()
+	s.prev_heading = s.heading
+	events.append({ type = "refit", ship = s.id })

@@ -1,0 +1,348 @@
+extends Node3D
+## Client: owns a SimWorld, feeds it the player's input, draws the result.
+## For multiplayer the SimWorld moves to a server and this node receives
+## snapshots instead of stepping it (docs/ARCHITECTURE.md).
+
+const SAVE := "user://captain.json"
+
+var sim: SimWorld
+var player: ShipState
+var views := {} ## ship id -> ShipView
+var ocean := Ocean.new()
+var rig := CameraRig.new()
+var low := OS.has_feature("mobile") or OS.get_cmdline_user_args().has("low") ## phone settings
+var touch := DisplayServer.is_touchscreen_available()
+var steer := 0.0 ## from the touch controls
+var fire_port := false
+var fire_starboard := false
+var fire_auto := false
+var ability := false
+var persist := true
+var _acc := 0.0
+var _balls: MultiMeshInstance3D
+var _crates: MultiMeshInstance3D
+var air := Atmosphere.new()
+var land := Terrain.new()
+var _ripples: MultiMeshInstance3D
+var _rings: Array[Dictionary] = []
+var _marker: MeshInstance3D
+var _saved := 0.0
+@onready var hud: Hud = $UI/Hud
+
+func _enter_tree() -> void:
+	_bind("sail_up", [KEY_W]); _bind("sail_down", [KEY_S])
+	_bind("left", [KEY_A]); _bind("right", [KEY_D])
+	_bind("fire_port", [KEY_Q]); _bind("fire_starboard", [KEY_E]); _bind("fire", [KEY_SPACE])
+	_bind("ability", [KEY_SHIFT]); _bind("ammo", [KEY_R]); _bind("port", [KEY_F])
+	_bind("cam_left", [KEY_LEFT, KEY_Z]); _bind("cam_right", [KEY_RIGHT, KEY_C])
+
+func _bind(action: String, keys: Array) -> void:
+	if InputMap.has_action(action):
+		return
+	InputMap.add_action(action)
+	for k: Key in keys:
+		var e := InputEventKey.new()
+		e.physical_keycode = k
+		InputMap.action_add_event(action, e)
+
+func _ready() -> void:
+	add_child(air)
+	air.setup(low)
+	Look.setup(air)
+	air.track(ocean.material)
+	sim = SimWorld.new()
+	add_child(ocean)
+	ocean.setup(sim.map, low)
+	add_child(land)
+	land.build(sim.map, low)
+	add_child(rig)
+	Fx.warm_up(self)
+	_balls = _swarm(_ball_mesh(), 256)
+	_crates = _swarm(_crate_mesh(), 96)
+	_ripples = _swarm(_ripple_mesh(), 64, true)
+	_target_marker()
+	var home := sim.map.ports[0]
+	player = sim.add_ship("wayfarer", ShipState.Faction.PLAYER, home.pos + (home.dir as Vector2) * 22.0, (home.dir as Vector2).angle(), false)
+	player.gold = 150
+	_load_captain()
+	sim.populate()
+	_drain_events()
+	hud.setup(self)
+	hud.toast("W / S set sail   ·   A / D steer   ·   Space fires a broadside")
+
+# --- Per frame --------------------------------------------------------------
+
+func _process(delta: float) -> void:
+	_read_input()
+	_acc = minf(_acc + delta, 0.2)
+	while _acc >= SimWorld.TICK:
+		_acc -= SimWorld.TICK
+		sim.step()
+		_drain_events()
+	var alpha := _acc / SimWorld.TICK
+	for id: int in views:
+		var v: ShipView = views[id]
+		v.update(alpha, delta, sim.wind_to, air.night, v.flat_pos.distance_to(player.pos) < 200.0)
+	var pv: ShipView = views[player.id]
+	rig.follow(pv.position, player.vel, delta)
+	ocean.sea_state = lerpf(0.75, 1.10, clampf(sim.wind_strength - 0.5, 0.0, 1.0)) + sim.storm * 0.55
+	ocean.advance(delta, rig.position)
+	air.update(delta, sim, rig.position, ocean.focus())
+	land.update(air.night, player.pos)
+	_draw_rings(delta)
+	_draw_swarms(alpha)
+	if not player.alive and player.dead_time > 5.0:
+		sim.respawn(player)
+		rig.jump()
+		hud.toast("Towed back to port. 15% of your gold and all cargo lost.")
+	_saved += delta
+	if _saved > 15.0:
+		_save_captain()
+
+func _read_input() -> void:
+	var busy := hud.panel_open()
+	player.in_rudder = 0.0 if busy else clampf(Input.get_axis("left", "right") + steer, -1.0, 1.0)
+	if not busy:
+		if Input.is_action_just_pressed("sail_up"): change_sail(1)
+		if Input.is_action_just_pressed("sail_down"): change_sail(-1)
+	player.in_reverse = Input.is_action_pressed("sail_down") and player.in_sail == 0 and not busy
+	var mouse_fire := Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and not touch and get_viewport().gui_get_hovered_control() == null
+	var aim := rig.sea_point(get_viewport().get_mouse_position())
+	player.in_fire_port = (Input.is_action_pressed("fire_port") or fire_port) and not busy
+	player.in_fire_starboard = (Input.is_action_pressed("fire_starboard") or fire_starboard) and not busy
+	player.in_aim = Vector2.INF
+	if busy:
+		player.in_ability = false
+		return
+	if Input.is_action_pressed("fire") or fire_auto:
+		_auto_fire()
+	elif mouse_fire:
+		player.in_aim = aim
+		if player.starboard().dot(aim - player.pos) > 0.0: player.in_fire_starboard = true
+		else: player.in_fire_port = true
+	player.in_ability = Input.is_action_pressed("ability") or ability
+	if player.in_ability and player.def.ability == "mortar" and not touch:
+		player.in_aim = aim
+	if Input.is_action_just_pressed("ammo"):
+		toggle_ammo()
+
+## Space: fire whichever side bears on an enemy; with none about, the mouse side.
+func _auto_fire() -> void:
+	var any := false
+	for o: ShipState in sim.ships.values():
+		if o.alive and player.hostile_to(o):
+			var to := o.pos - player.pos
+			if to.length() < float(player.def.range) * 1.15:
+				var beam := player.starboard().dot(to.normalized())
+				if beam > 0.7: player.in_fire_starboard = true; any = true
+				elif beam < -0.7: player.in_fire_port = true; any = true
+	if not any and Input.is_action_just_pressed("fire"):
+		if player.starboard().dot(rig.sea_point(get_viewport().get_mouse_position()) - player.pos) > 0.0: player.in_fire_starboard = true
+		else: player.in_fire_port = true
+
+func change_sail(by: int) -> void:
+	player.in_sail = clampi(player.in_sail + by, 0, 3)
+
+func toggle_ammo() -> void:
+	player.in_ammo = ShipState.Ammo.CHAIN if player.in_ammo == ShipState.Ammo.ROUND else ShipState.Ammo.ROUND
+
+func _unhandled_input(event: InputEvent) -> void:
+	rig.handle(event)
+	if event.is_action_pressed("port"):
+		hud.toggle_port()
+
+# --- Sim events -> visuals --------------------------------------------------
+
+func _drain_events() -> void:
+	for e in sim.events:
+		var near: bool = not e.has("pos") or (e.pos as Vector2).distance_to(player.pos) < 330.0
+		match e.type:
+			"spawn":
+				var v := ShipView.new()
+				add_child(v)
+				v.setup(sim.ships[e.ship], ocean)
+				views[e.ship] = v
+			"remove":
+				views[e.ship].queue_free()
+				views.erase(e.ship)
+			"refit":
+				views[e.ship].rebuild()
+			"cannon":
+				if near:
+					var at := _on_sea(e.pos, float(e.height)) + Vector3(e.dir.x, 0, e.dir.y) * 2.2
+					Fx.play("muzzle", at, 2.3, -(e.dir as Vector2).angle())
+					Fx.play("flash", at, 1.15)
+					var s: ShipState = sim.ships.get(e.ship)
+					if s != null:
+						views[e.ship].kick(-signf(s.starboard().dot(e.dir)))
+					if e.ship == player.id: rig.shake(0.10)
+			"mortar":
+				if near:
+					Fx.play("muzzle", _on_sea(e.pos, 4.0), 3.2)
+					Fx.play("flash", _on_sea(e.pos, 4.5), 1.4)
+				if e.ship == player.id or (e.target as Vector2).distance_to(player.pos) < 60.0:
+					_show_marker(e.target, e.radius, e.time)
+			"splash":
+				if near:
+					Fx.play("splash", _on_sea(e.pos), 1.9)
+					_ring(e.pos, 4.5, 2.4)
+			"dust":
+				if near: Fx.play("dust", Vector3(e.pos.x, maxf(0.0, sim.map.height_at(e.pos)), e.pos.y), 1.6)
+			"hit":
+				if near: Fx.play("hit", _on_sea(e.pos, maxf(1.0, e.height)), 1.8)
+				if e.ship == player.id: rig.shake(0.22)
+				if e.by == player.id: hud.hit_confirm()
+			"blast":
+				if near:
+					Fx.play("splash" if e.water else "dust", _on_sea(e.pos), float(e.radius) * 0.42)
+					Fx.play("blast", _on_sea(e.pos, 1.0), float(e.radius) * 0.28)
+					if e.water: _ring(e.pos, float(e.radius) * 1.5, 3.4)
+					rig.shake(0.35)
+			"ram", "ground":
+				if near:
+					Fx.play("hit", _on_sea(e.pos, 1.0), 1.4)
+					if e.type == "ram" or e.ship == player.id: rig.shake(0.35)
+				if e.type == "ground" and e.ship == player.id: hud.toast("Aground! Steer for deeper water.")
+			"ability":
+				if near and sim.ships.has(e.ship):
+					Fx.play("buff", _on_sea(sim.ships[e.ship].pos, 1.0), float(sim.ships[e.ship].def.length) * 0.35)
+			"loot":
+				Fx.play("loot", _on_sea(e.pos, 1.0), 1.5)
+				hud.toast("+%d gold" % e.gold)
+			"sink":
+				if near:
+					Fx.play("sink", _on_sea(e.pos, 2.0), 3.0)
+					Fx.play("blast", _on_sea(e.pos, 2.0), 2.0)
+					_ring(e.pos, 22.0, 5.0)
+				if e.ship == player.id: hud.toast("Your ship is lost!")
+				elif e.by == player.id: hud.toast("%s sunk   +%d XP" % [sim.ships[e.ship].def.name, e.xp])
+	sim.events.clear()
+
+func _on_sea(p: Vector2, up := 0.0) -> Vector3:
+	return Vector3(p.x, ocean.height(p) + up, p.y)
+
+func _draw_swarms(alpha: float) -> void:
+	var mm := _balls.multimesh
+	mm.visible_instance_count = mini(sim.shots.size(), mm.instance_count)
+	for i in mm.visible_instance_count:
+		var b := sim.shots[i]
+		var p: Vector2 = (b.prev as Vector2).lerp(b.pos, alpha)
+		mm.set_instance_transform(i, Transform3D(Basis().scaled(Vector3.ONE * (2.4 if b.radius > 0.0 else 1.0)), Vector3(p.x, lerpf(b.prev_h, b.h, alpha), p.y)))
+	mm = _crates.multimesh
+	mm.visible_instance_count = mini(sim.crates.size(), mm.instance_count)
+	for i in mm.visible_instance_count:
+		var c := sim.crates[i]
+		var basis_ := Basis.from_euler(Vector3(sin(sim.time * 1.3 + c.id) * 0.25, float(c.id) + sim.time * 0.2, cos(sim.time * 1.1 + c.id) * 0.25))
+		mm.set_instance_transform(i, Transform3D(basis_, _on_sea(c.pos, 0.25)))
+
+# --- Scene setup ------------------------------------------------------------
+
+func _ring(at: Vector2, radius: float, life: float) -> void:
+	if _rings.size() >= 64:
+		_rings.pop_front()
+	_rings.append({ pos = at, radius = radius, life = life, age = 0.0 })
+
+func _draw_rings(delta: float) -> void:
+	for r in _rings:
+		r.age += delta
+	_rings = _rings.filter(func(r: Dictionary) -> bool: return r.age < r.life)
+	var mm := _ripples.multimesh
+	mm.visible_instance_count = _rings.size()
+	for i in _rings.size():
+		var r := _rings[i]
+		mm.set_instance_transform(i, Transform3D(Basis().scaled(Vector3(r.radius, 1, r.radius)), _on_sea(r.pos, 0.28)))
+		mm.set_instance_custom_data(i, Color(r.age / r.life, 0, 0, 0))
+
+func _ripple_mesh() -> Mesh:
+	var m := PlaneMesh.new()
+	m.size = Vector2(2, 2)
+	m.material = Look.ripple
+	return m
+
+func _swarm(mesh: Mesh, count: int, custom := false) -> MultiMeshInstance3D:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_custom_data = custom
+	mm.mesh = mesh
+	mm.instance_count = count
+	mm.visible_instance_count = 0
+	mm.custom_aabb = AABB(Vector3(-900, -50, -900), Vector3(1800, 200, 1800))
+	var n := MultiMeshInstance3D.new()
+	n.multimesh = mm
+	add_child(n)
+	return n
+
+func _ball_mesh() -> Mesh:
+	var m := SphereMesh.new()
+	m.radius = 0.36
+	m.height = 0.72
+	m.radial_segments = 8
+	m.rings = 4
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.07, 0.07, 0.08)
+	m.material = mat
+	return m
+
+func _crate_mesh() -> Mesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	ShipBuilder._box(st, Vector3.ZERO, Vector3(0.95, 0.75, 0.95), Color(0.66, 0.45, 0.24))
+	for y: float in [-0.5, 0.5]:
+		ShipBuilder._box(st, Vector3(0, y, 0), Vector3(1.02, 0.12, 1.02), Color(0.92, 0.72, 0.30))
+	st.generate_normals()
+	st.set_material(Look.solid)
+	return st.commit()
+
+func _target_marker() -> void:
+	var t := TorusMesh.new()
+	t.inner_radius = 0.93
+	t.outer_radius = 1.0
+	t.ring_segments = 4
+	t.rings = 40
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = Color(1.0, 0.45, 0.2, 0.9)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.no_depth_test = true
+	t.material = mat
+	_marker = MeshInstance3D.new()
+	_marker.mesh = t
+	_marker.visible = false
+	add_child(_marker)
+
+func _show_marker(at: Vector2, radius: float, time: float) -> void:
+	_marker.position = Vector3(at.x, 0.8, at.y)
+	_marker.visible = true
+	_marker.scale = Vector3(radius * 1.8, 1, radius * 1.8)
+	var tw := create_tween()
+	tw.tween_property(_marker, "scale", Vector3(radius, 1, radius), time)
+	tw.tween_callback(func() -> void: _marker.visible = false)
+
+# --- Progress ---------------------------------------------------------------
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_APPLICATION_PAUSED:
+		_save_captain()
+
+func _save_captain() -> void:
+	_saved = 0.0
+	if not persist or player == null:
+		return
+	var f := FileAccess.open(SAVE, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify({ ship = player.def.id, gold = player.gold, xp = player.xp, cargo = player.cargo }))
+
+func _load_captain() -> void:
+	for a in OS.get_cmdline_user_args():
+		if a == "nosave": persist = false
+		if a == "touch": touch = true
+	if not persist or not FileAccess.file_exists(SAVE):
+		return
+	var d: Variant = JSON.parse_string(FileAccess.get_file_as_string(SAVE))
+	if d is Dictionary and ShipCatalog.has(str(d.get("ship", ""))):
+		player.setup(d.ship)
+		player.gold = int(d.get("gold", 0))
+		player.xp = int(d.get("xp", 0))
+		for g: String in WorldMap.GOODS:
+			var n := int((d.get("cargo", {}) as Dictionary).get(g, 0))
+			if n > 0: player.cargo[g] = n

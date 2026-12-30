@@ -1,0 +1,29 @@
+# Paid asset pack (EffectBlocks / PolyBlocks by Bukkbeek). Its licence forbids
+# redistribution, so it must never be committed, in either location.
+effectblocks_v5/
+polyblocks/
+*effectblocks*.zip
+
+# Godot
+.godot/
+.import/
+*.translation
+export_credentials.cfg
+android/
+build/
+builds/
+*.tmp
+
+# Third-party clone used only for the ocean experiment (see docs/OCEAN.md)
+experiments/GodotOceanWaves/
+experiments/ocean_bench/out/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# 20 MB of unmodified upstream files; copy them from GodotOceanWaves/assets to run the benchmark
+experiments/ocean_bench/assets/skybox.png
+experiments/ocean_bench/assets/water/clipmap_high.obj

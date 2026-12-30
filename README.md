@@ -1,0 +1,48 @@
+# Cinder Sails
+
+Top-down sailing, trading and broadside prototype in the spirit of Windward Horizon. Godot 4.8, GDScript.
+
+| | |
+|---|---|
+| ![Town](docs/screenshots/harbour_town.jpg) | ![Sailing](docs/screenshots/sailing.jpg) |
+| ![Storm](docs/screenshots/storm.jpg) | ![Fleet](docs/screenshots/fleet.jpg) |
+
+Open `game/project.godot` in Godot 4.8 and press F5.
+
+| Input | Does |
+|---|---|
+| W / S | more / less sail (hold S when furled to back up) |
+| A / D | steer |
+| Space | fire whichever side bears on an enemy |
+| Q / E | fire port / starboard |
+| Left mouse | fire at the cursor |
+| Shift | class ability (the siege mortar aims at the cursor) |
+| R | round shot / chain shot (chain tears sails) |
+| F | enter port: trade, repair, buy ships |
+| Right-drag, Left / Right arrows (or Z / C) | turn and tilt the camera |
+| Wheel | zoom |
+
+Touch buttons appear on touchscreens; start with `-- touch` to see them on a PC, and `-- low` for phone graphics settings.
+
+## Layout
+
+- `game/sim/` rules, 2D, no nodes. `game/client/` 3D view, HUD, input. `game/data/` ship table.
+- `docs/ARCHITECTURE.md`, `docs/OCEAN.md`, `docs/SHIPS.md` (roster and what is planned).
+- `game/tools/bake_textures.py` bakes the tiling textures (needs numpy and Pillow).
+- `experiments/ocean_bench/` FFT ocean benchmark.
+
+## The effects pack
+
+EffectBlocks is paid and may not be redistributed, so it is git-ignored. On a fresh checkout copy the pack's
+`effectblocks` folder to `game/polyblocks/effectblocks`. Without it the game runs, minus those effects.
+
+## Checks
+
+    godot --headless --path game --script res://tests/test_sim.gd
+    godot --path game --script res://tests/shots.gd -- nosave out=<existing folder>
+
+## Third-party
+
+- `experiments/ocean_bench` is derived from [GodotOceanWaves](https://github.com/2Retr0/GodotOceanWaves) (MIT, licence file included). To run it, copy `assets/skybox.png` and `assets/water/clipmap_high.obj` from there.
+- Rajdhani font by Indian Type Foundry (SIL Open Font License, included).
+- EffectBlocks by [Bukkbeek](https://bukkbeek.itch.io) is used but not included.

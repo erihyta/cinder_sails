@@ -1,0 +1,368 @@
+class_name Hud
+extends Control
+## Everything on the glass: captain card, wind rose, minimap, guns, port screen,
+## and on-screen controls when there is a touchscreen.
+
+const BOLD := preload("res://client/ui/fonts/Rajdhani-Bold.ttf")
+const MEDIUM := preload("res://client/ui/fonts/Rajdhani-Medium.ttf")
+const INK := Color(0.035, 0.095, 0.135, 0.80)
+const LINE := Color(0.87, 0.72, 0.42, 0.75)
+const GOLD := Color(1.0, 0.82, 0.42)
+const PAPER := Color(0.95, 0.93, 0.86)
+const DIM := Color(0.68, 0.76, 0.78)
+const RED := Color(0.90, 0.33, 0.25)
+const GREEN := Color(0.45, 0.78, 0.45)
+const ABILITY_NAMES := { press_sail = "Press Sail", rapid_fire = "Rapid Fire", repair_crew = "Repair Crew", brace = "Brace", mortar = "Mortar" }
+
+var game: Node3D
+var _map_tex: ImageTexture
+var _toasts: Array[Dictionary] = []
+var _hit := 0.0
+var _panel: PanelContainer
+var _body: VBoxContainer
+var _prompt: Button
+
+func setup(g: Node3D) -> void:
+	game = g
+	theme = _make_theme()
+	_map_tex = _bake_map(g.sim.map)
+	_prompt = Button.new()
+	_prompt.text = "Enter port  [F]"
+	_prompt.pressed.connect(toggle_port)
+	_prompt.visible = false
+	_prompt.focus_mode = Control.FOCUS_NONE
+	add_child(_prompt)
+	_prompt.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 170)
+	_panel = PanelContainer.new()
+	_panel.visible = false
+	_panel.custom_minimum_size = Vector2(900, 0)
+	var solid := theme.get_stylebox("panel", "PanelContainer").duplicate() as StyleBoxFlat
+	solid.bg_color.a = 0.95
+	_panel.add_theme_stylebox_override("panel", solid)
+	add_child(_panel)
+	_body = VBoxContainer.new()
+	_body.add_theme_constant_override("separation", 10)
+	_panel.add_child(_body)
+	if g.touch:
+		_touch_controls()
+
+func toast(text: String) -> void:
+	_toasts.append({ text = text, age = 0.0 })
+	if _toasts.size() > 4:
+		_toasts.pop_front()
+
+func hit_confirm() -> void:
+	_hit = 1.0
+
+func panel_open() -> bool:
+	return _panel != null and _panel.visible
+
+func _process(delta: float) -> void:
+	if game == null:
+		return
+	_hit = maxf(0.0, _hit - delta * 3.0)
+	for t in _toasts:
+		t.age += delta
+	_toasts = _toasts.filter(func(t: Dictionary) -> bool: return t.age < 5.0)
+	var port: Dictionary = game.sim.port_in_reach(game.player)
+	_prompt.visible = not port.is_empty() and not panel_open()
+	if panel_open() and port.is_empty():
+		_panel.visible = false
+	if panel_open():
+		_panel.position = (size - _panel.size) * 0.5
+	queue_redraw()
+
+# --- Drawing ----------------------------------------------------------------
+
+func _draw() -> void:
+	if game == null:
+		return
+	_ship_tags()
+	_captain_card(Vector2(22, 22))
+	_wind_rose(Vector2(size.x - 104, 112), 72.0)
+	if not game.touch:
+		_minimap(Rect2(size.x - 242, size.y - 242, 220, 220))
+	_gunnery(Vector2(size.x * 0.5, size.y - 74))
+	var y := size.y * 0.17
+	for t in _toasts:
+		var a := clampf(5.0 - t.age, 0.0, 1.0) * clampf(t.age * 6.0, 0.0, 1.0)
+		_text(Vector2(size.x * 0.5, y), t.text, 25, Color(PAPER, a), BOLD, 0.5, Color(0, 0.05, 0.08, a * 0.8))
+		y += 32.0
+
+func _text(at: Vector2, s: String, px: int, col := PAPER, font: Font = MEDIUM, align := 0.0, outline := Color(0, 0.05, 0.08, 0.6)) -> float:
+	var w := font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x
+	at.x -= w * align
+	draw_string_outline(font, at, s, HORIZONTAL_ALIGNMENT_LEFT, -1, px, 5, outline)
+	draw_string(font, at, s, HORIZONTAL_ALIGNMENT_LEFT, -1, px, col)
+	return w
+
+func _card(r: Rect2) -> void:
+	draw_style_box(get_theme_stylebox("panel", "PanelContainer"), r)
+
+func _bar(r: Rect2, v: float, col: Color) -> void:
+	draw_rect(r, Color(0, 0, 0, 0.45))
+	draw_rect(Rect2(r.position, Vector2(r.size.x * clampf(v, 0.0, 1.0), r.size.y)), col)
+	draw_rect(Rect2(r.position, Vector2(r.size.x * clampf(v, 0.0, 1.0), r.size.y * 0.4)), Color(1, 1, 1, 0.13))
+
+func _captain_card(o: Vector2) -> void:
+	var p: ShipState = game.player
+	_card(Rect2(o, Vector2(330, 176)))
+	o += Vector2(18, 32)
+	var w := _text(o, p.def.name, 27, GOLD, BOLD)
+	_text(o + Vector2(w + 10, 0), "%s · Rate %s" % [(p.def.cls as String).capitalize(), ShipCatalog.RATE_NAMES[int(p.def.rate)]], 18, DIM)
+	_bar(Rect2(o + Vector2(0, 14), Vector2(294, 18)), p.hp / float(p.def.hp), RED.lerp(GREEN, p.hp / float(p.def.hp)))
+	_text(o + Vector2(6, 29), "Hull %d / %d" % [ceili(p.hp), p.def.hp], 16, PAPER, BOLD)
+	_bar(Rect2(o + Vector2(0, 38), Vector2(294, 12)), p.sail_hp, Color(0.80, 0.77, 0.66))
+	_text(o + Vector2(6, 49), "Sails", 13, PAPER, BOLD)
+	_text(o + Vector2(0, 80), "%d gold" % p.gold, 21, GOLD, BOLD)
+	_text(o + Vector2(294, 80), "Hold %d / %d" % [p.cargo_used(), p.def.cargo], 18, DIM, MEDIUM, 1.0)
+	# Captain XP towards the next rate.
+	var rate := ShipCatalog.rate_for_xp(p.xp)
+	var from := ShipCatalog.xp_for_rate(rate)
+	var to := ShipCatalog.xp_for_rate(rate - 1) if rate > 1 else from
+	_bar(Rect2(o + Vector2(0, 98), Vector2(294, 8)), 1.0 if to == from else float(p.xp - from) / (to - from), Color(0.42, 0.68, 0.90))
+	_text(o + Vector2(0, 126), "Captain of Rate %s" % ShipCatalog.RATE_NAMES[rate], 17, PAPER)
+	_text(o + Vector2(294, 126), "%d / %d XP" % [p.xp, to], 17, DIM, MEDIUM, 1.0)
+
+## Rotates with the camera, so "up" is always up-screen.
+func _wind_rose(c: Vector2, r: float) -> void:
+	var p: ShipState = game.player
+	var turn: float = -game.rig.yaw
+	var on_screen := func(world: float) -> Vector2: return Vector2.from_angle(world).rotated(-turn)
+	draw_circle(c, r + 10.0, INK)
+	draw_arc(c, r + 10.0, 0, TAU, 64, LINE, 2.0, true)
+	for i in 16:
+		var d: Vector2 = on_screen.call(TAU * i / 16.0)
+		draw_line(c + d * (r + 5.0), c + d * (r - (3.0 if i % 4 == 0 else -1.0)), Color(LINE, 0.8), 2.0, true)
+	_text(c + (on_screen.call(-PI / 2.0) as Vector2) * (r - 13.0) + Vector2(0, 6), "N", 18, GOLD, BOLD, 0.5)
+	# Dead zone into the wind.
+	var into: float = (on_screen.call(game.sim.wind_to + PI) as Vector2).angle()
+	var fan := PackedVector2Array([c])
+	for i in 13:
+		fan.append(c + Vector2.from_angle(into + lerpf(-0.62, 0.62, i / 12.0)) * (r - 4.0))
+	draw_colored_polygon(fan, Color(RED, 0.26))
+	# Wind streamers.
+	var wd: Vector2 = on_screen.call(game.sim.wind_to)
+	for k: float in [-0.32, 0.0, 0.32]:
+		var tip := c + wd * r * (0.80 if k == 0.0 else 0.62) + wd.orthogonal() * r * k
+		var tail := tip - wd * r * (1.35 if k == 0.0 else 1.0)
+		draw_line(tail, tip, Color(0.62, 0.88, 0.95, 0.85), 3.0, true)
+		draw_colored_polygon(PackedVector2Array([tip + wd * 9.0, tip + wd.orthogonal() * 6.0, tip - wd.orthogonal() * 6.0]), Color(0.62, 0.88, 0.95))
+	# Our hull.
+	var h: Vector2 = on_screen.call(p.heading)
+	var s := h.orthogonal()
+	draw_colored_polygon(PackedVector2Array([c + h * 27.0, c + s * 9.0 + h * 6.0, c + s * 8.0 - h * 21.0, c - s * 8.0 - h * 21.0, c - s * 9.0 + h * 6.0]), GOLD)
+	var off := Sailing.off_wind_degrees(p.heading, game.sim.wind_to)
+	_text(c + Vector2(0, r + 36), Sailing.point_name(off), 20, PAPER, BOLD, 0.5)
+	_text(c + Vector2(0, r + 58), "%.1f kn   ·   drive %d%%" % [absf(p.speed), roundi(Sailing.efficiency(off, Sailing.square_share(p.def.rig)) * 100.0)], 17, DIM, MEDIUM, 0.5)
+	var hour: float = game.sim.hour
+	var sky := "Storm" if game.sim.storm > 0.5 else ("Squalls" if game.sim.storm > 0.1 else "Fair")
+	_text(c + Vector2(0, r + 80), "%02d:%02d   ·   %s" % [int(hour), int(fmod(hour, 1.0) * 6.0) * 10, sky], 17, DIM, MEDIUM, 0.5)
+
+func _gunnery(c: Vector2) -> void:
+	var p: ShipState = game.player
+	_card(Rect2(c - Vector2(300, 44), Vector2(600, 100)))
+	for side in 2:
+		var left: float = p.reload_port if side == 0 else p.reload_starboard
+		var ready := 1.0 - left / float(p.def.reload)
+		var x := c.x - 282 if side == 0 else c.x + 106
+		_text(Vector2(x + 88, c.y - 18), "PORT  [Q]" if side == 0 else "STARBOARD  [E]", 17, PAPER if left <= 0.0 else DIM, BOLD, 0.5)
+		var n: int = p.def.guns
+		var step := 176.0 / n
+		for i in n:
+			var lit := float(i) / n < ready
+			draw_rect(Rect2(x + i * step + 1.0, c.y - 8, maxf(2.0, step - 3.0), 16), (GOLD if left <= 0.0 else Color(0.70, 0.56, 0.32)) if lit else Color(0, 0, 0, 0.45))
+	_text(Vector2(c.x - 194, c.y + 34), "%s shot  [R]" % ("Round" if p.in_ammo == ShipState.Ammo.ROUND else "Chain"), 17, PAPER, MEDIUM, 0.5)
+	var ready_ab := p.ability_cd <= 0.0
+	var label: String = ABILITY_NAMES[p.def.ability]
+	_text(Vector2(c.x + 194, c.y + 34), label + ("  [Shift]" if ready_ab else "  %.0fs" % p.ability_cd), 17, GREEN if p.ability_time > 0.0 else (GOLD if ready_ab else DIM), BOLD, 0.5)
+	# Sail setting, as canvas being let down from a yard.
+	for i in 3:
+		var set_ := p.in_sail > i
+		var w := 62.0 - i * 13.0
+		var r := Rect2(c.x - w * 0.5, c.y + 13 - i * 19, w, 15)
+		draw_rect(r, Color(0.94, 0.89, 0.76) if set_ else Color(0, 0, 0, 0.40))
+		draw_line(r.position, r.position + Vector2(w, 0), LINE, 2.0)
+	_text(Vector2(c.x, c.y + 46), ["Furled", "Quarter sail", "Half sail", "Full sail"][p.in_sail], 16, PAPER, BOLD, 0.5)
+
+func _minimap(r: Rect2) -> void:
+	_card(r.grow(6.0))
+	var p: ShipState = game.player
+	var span := 640.0 # metres across
+	var full := WorldMap.SIZE
+	var src := Rect2((p.pos + Vector2(full, full) * 0.5 - Vector2(span, span) * 0.5) / full * WorldMap.N, Vector2(span, span) / full * WorldMap.N)
+	draw_rect(r, Color(0.05, 0.22, 0.31))
+	draw_texture_rect_region(_map_tex, r, src)
+	var k := r.size.x / span
+	var c := r.get_center()
+	for port: Dictionary in game.sim.map.ports:
+		var d: Vector2 = (port.pos - p.pos) * k
+		var lim := r.size * 0.5 - Vector2(8, 8)
+		var off := absf(d.x) > lim.x or absf(d.y) > lim.y
+		draw_circle(c + d.clamp(-lim, lim), 3.0 if off else 5.0, Color(GOLD, 0.6 if off else 1.0))
+	for s: ShipState in game.sim.ships.values():
+		var d := (s.pos - p.pos) * k
+		if s == p or not s.alive or absf(d.x) > r.size.x * 0.5 - 4 or absf(d.y) > r.size.y * 0.5 - 4:
+			continue
+		draw_circle(c + d, 3.5, RED if p.hostile_to(s) else Color(0.70, 0.90, 0.75))
+	var h := p.forward()
+	draw_colored_polygon(PackedVector2Array([c + h * 10.0, c - h * 6.0 + h.orthogonal() * 5.5, c - h * 6.0 - h.orthogonal() * 5.5]), PAPER)
+	# Camera direction.
+	var look := Vector2.from_angle(-game.rig.yaw - PI / 2.0)
+	draw_line(c + look * 14.0, c + look * 24.0, Color(PAPER, 0.5), 2.0, true)
+
+func _ship_tags() -> void:
+	var cam: Camera3D = game.rig.cam
+	for id: int in game.views:
+		var s: ShipState = game.views[id].state
+		if s == game.player or not s.alive or s.pos.distance_to(game.player.pos) > 240.0:
+			continue
+		var at: Vector3 = game.views[id].position + Vector3(0, game.views[id].model.mast_height + 4.0, 0)
+		if cam.is_position_behind(at):
+			continue
+		var c := cam.unproject_position(at)
+		var hostile: bool = game.player.hostile_to(s)
+		_text(c - Vector2(0, 6), "%s  %s" % [s.def.name, ShipCatalog.RATE_NAMES[int(s.def.rate)]], 16, RED.lightened(0.25) if hostile else PAPER, BOLD, 0.5)
+		_bar(Rect2(c - Vector2(34, 0), Vector2(68, 6)), s.hp / float(s.def.hp), RED if hostile else GREEN)
+	if _hit > 0.0:
+		var m := get_local_mouse_position()
+		for i in 4:
+			var d := Vector2.from_angle(PI / 4.0 + i * PI / 2.0)
+			draw_line(m + d * 9.0, m + d * 18.0, Color(1, 1, 1, _hit), 2.5, true)
+
+func _bake_map(map: WorldMap) -> ImageTexture:
+	var img := Image.create(WorldMap.N, WorldMap.N, false, Image.FORMAT_RGBA8)
+	for y in WorldMap.N:
+		for x in WorldMap.N:
+			var h := map.heights[y * WorldMap.N + x]
+			var c := Color(0.05, 0.22, 0.31).lerp(Color(0.16, 0.50, 0.55), clampf((h + 11.0) / 11.0, 0.0, 1.0))
+			if h > 0.0: c = Color(0.86, 0.77, 0.55) if h < 1.7 else Color(0.40, 0.56, 0.28).lerp(Color(0.62, 0.60, 0.54), clampf((h - 8.0) / 14.0, 0.0, 1.0))
+			img.set_pixel(x, y, c)
+	return ImageTexture.create_from_image(img)
+
+# --- Port screen ------------------------------------------------------------
+
+func toggle_port() -> void:
+	if panel_open():
+		_panel.visible = false
+	elif not game.sim.port_in_reach(game.player).is_empty():
+		game.player.in_sail = 0
+		_panel.visible = true
+		_fill_port()
+
+func _fill_port() -> void:
+	for c in _body.get_children():
+		_body.remove_child(c)
+		c.queue_free()
+	var p: ShipState = game.player
+	var sim: SimWorld = game.sim
+	var port: Dictionary = sim.port_in_reach(p)
+	if port.is_empty():
+		_panel.visible = false
+		return
+	var head := HBoxContainer.new()
+	_body.add_child(head)
+	_label(head, port.name, 34, GOLD, true)
+	_label(head, "%d gold   ·   hold %d / %d" % [p.gold, p.cargo_used(), p.def.cargo], 21, PAPER)
+	var cost := sim.repair_cost(p)
+	_button(head, "Repair  %d g" % cost if cost > 0 else "Hull sound", cost > 0 and p.gold >= cost, func() -> void: sim.repair(p))
+	_button(head, "Set sail  [F]", true, toggle_port, false)
+
+	_label(_body, "Market", 23, GOLD)
+	var grid := GridContainer.new()
+	grid.columns = 7
+	grid.add_theme_constant_override("h_separation", 12)
+	_body.add_child(grid)
+	for g: String in WorldMap.GOODS:
+		_label(grid, g, 21, PAPER, true)
+		var price: int = port.prices[g]
+		var ratio: float = float(price) / WorldMap.BASE_PRICE[g]
+		_label(grid, "%d g  %s" % [price, "cheap" if ratio < 0.88 else ("dear" if ratio > 1.15 else "fair")], 20, GREEN if ratio < 0.88 else (RED.lightened(0.25) if ratio > 1.15 else DIM))
+		_label(grid, "aboard: %d" % p.cargo.get(g, 0), 19, DIM)
+		var room: bool = p.cargo_used() < int(p.def.cargo) and p.gold >= price
+		_button(grid, "Buy 5", room, func() -> void: sim.trade(p, g, 5))
+		_button(grid, "Buy max", room, func() -> void: sim.trade(p, g, 9999))
+		_button(grid, "Sell 5", p.cargo.get(g, 0) > 0, func() -> void: sim.trade(p, g, -5))
+		_button(grid, "Sell all", p.cargo.get(g, 0) > 0, func() -> void: sim.trade(p, g, -9999))
+
+	_label(_body, "Shipyard", 23, GOLD)
+	var ships := GridContainer.new()
+	ships.columns = 4
+	ships.add_theme_constant_override("h_separation", 16)
+	_body.add_child(ships)
+	for d in ShipCatalog.playable():
+		_label(ships, "%s   %s" % [ShipCatalog.RATE_NAMES[int(d.rate)], d.name], 20, GOLD if d.id == p.def.id else PAPER)
+		_label(ships, "%s · %s" % [(d.cls as String).capitalize(), d.hull], 18, DIM, true)
+		_label(ships, "hull %d   speed %.1f   guns %d×2   hold %d" % [d.hp, d.speed, d.guns, d.cargo], 18, DIM)
+		if d.id == p.def.id:
+			_button(ships, "Yours", false, Callable())
+		elif p.xp < int(d.xp):
+			_button(ships, "%d XP needed" % d.xp, false, Callable())
+		else:
+			_button(ships, "%d g" % d.cost if int(d.cost) > 0 else "Take", p.gold >= int(d.cost) and p.cargo_used() <= int(d.cargo), func() -> void: sim.buy_ship(p, d.id))
+	_panel.reset_size()
+
+func _label(to: Control, text: String, px: int, col: Color, grow := false) -> void:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", px)
+	l.add_theme_color_override("font_color", col)
+	if px >= 23: l.add_theme_font_override("font", BOLD)
+	if grow: l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	to.add_child(l)
+
+func _button(to: Control, text: String, on: bool, action: Callable, refresh := true) -> void:
+	var b := Button.new()
+	b.text = text
+	b.disabled = not on
+	b.focus_mode = Control.FOCUS_NONE
+	b.pressed.connect(func() -> void:
+		action.call()
+		if refresh: _fill_port())
+	to.add_child(b)
+
+func _make_theme() -> Theme:
+	var t := Theme.new()
+	t.default_font = MEDIUM
+	t.default_font_size = 19
+	var box := func(bg: Color, border: Color, pad: float) -> StyleBoxFlat:
+		var s := StyleBoxFlat.new()
+		s.bg_color = bg
+		s.border_color = border
+		s.set_border_width_all(2)
+		s.set_corner_radius_all(7)
+		s.set_content_margin_all(pad)
+		s.content_margin_left = pad * 1.7
+		s.content_margin_right = pad * 1.7
+		return s
+	t.set_stylebox("panel", "PanelContainer", box.call(INK, Color(LINE, 0.45), 16.0))
+	t.set_stylebox("normal", "Button", box.call(Color(0.10, 0.25, 0.32, 0.95), Color(LINE, 0.6), 5.0))
+	t.set_stylebox("hover", "Button", box.call(Color(0.16, 0.37, 0.45, 0.98), GOLD, 5.0))
+	t.set_stylebox("pressed", "Button", box.call(Color(0.40, 0.30, 0.14, 0.98), GOLD, 5.0))
+	t.set_stylebox("disabled", "Button", box.call(Color(0.06, 0.13, 0.17, 0.7), Color(1, 1, 1, 0.08), 5.0))
+	t.set_color("font_color", "Button", PAPER)
+	t.set_color("font_disabled_color", "Button", Color(DIM, 0.55))
+	return t
+
+# --- Touch ------------------------------------------------------------------
+
+func _touch_controls() -> void:
+	var add := func(text: String, at: Vector2, preset: int, down: Callable, up := Callable()) -> void:
+		var b := Button.new()
+		b.text = text
+		b.focus_mode = Control.FOCUS_NONE
+		b.custom_minimum_size = Vector2(112, 92)
+		b.button_down.connect(down)
+		if up.is_valid(): b.button_up.connect(up)
+		add_child(b)
+		b.set_anchors_preset(preset)
+		b.position = at + (Vector2(0, size.y) if preset == Control.PRESET_BOTTOM_LEFT else size)
+	var bl := Control.PRESET_BOTTOM_LEFT
+	var br := Control.PRESET_BOTTOM_RIGHT
+	add.call("◄", Vector2(24, -124), bl, func() -> void: game.steer = -1.0, func() -> void: game.steer = 0.0)
+	add.call("►", Vector2(148, -124), bl, func() -> void: game.steer = 1.0, func() -> void: game.steer = 0.0)
+	add.call("Sail +", Vector2(24, -228), bl, func() -> void: game.change_sail(1))
+	add.call("Sail −", Vector2(148, -228), bl, func() -> void: game.change_sail(-1))
+	add.call("FIRE", Vector2(-136, -124), br, func() -> void: game.fire_auto = true, func() -> void: game.fire_auto = false)
+	add.call("Ability", Vector2(-260, -124), br, func() -> void: game.ability = true, func() -> void: game.ability = false)
+	add.call("Ammo", Vector2(-136, -228), br, func() -> void: game.toggle_ammo())
