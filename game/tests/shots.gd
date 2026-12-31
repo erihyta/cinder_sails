@@ -150,6 +150,17 @@ func run() -> void:
 		await wait(0.3)
 		print("input: mortar waits for release %s, fires on release %s" % [not early, p.ability_cd > 0.0])
 		a1.alive = false; a2.alive = false
+	if want("looks"):
+		refit("majesty"); place(Vector2(-60, 20), 0.3); p.in_sail = 2; p.speed = 8.0; sky(10.0, 0.0)
+		var mark := foe("wayfarer", Vector2(4, 50), 0.3); mark.in_sail = 2; mark.speed = 8.0
+		g.rig.set_view(1.5, 55, 150); await wait(0.6)
+		await press(KEY_E, true)
+		for i in 3:
+			g.guide.look = i + 1
+			await point(p.pos + p.starboard().rotated(0.12) * 62.0); await wait(0.1); await snap("look%d_hit" % (i + 1))
+			await point(p.pos + p.starboard().rotated(-0.60) * 60.0); await wait(0.1); await snap("look%d_part" % (i + 1))
+		g._aim_spent = true
+		await press(KEY_E, false); mark.alive = false
 	if want("target"):
 		refit("resolve"); place(Vector2(-60, 20), 0.3); p.in_sail = 2; p.speed = 8.0; sky(10.0, 0.0)
 		var near_one := foe("wayfarer", Vector2(4, 34), 0.3); near_one.in_sail = 2; near_one.speed = 8.0

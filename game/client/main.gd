@@ -192,6 +192,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			_pressed_at = Vector2.INF if aiming_guns or aiming_mortar else event.position
 		elif _pressed_at.distance_to(event.position) < 14.0:
 			_pick_target(event.position)
+	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_V:
+		guide.look = (guide.look + 1) % AimGuide.LOOKS.size()
+		hud.toast("Path look: %s" % AimGuide.LOOKS[guide.look])
 	if event.is_action_pressed("port"):
 		hud.toggle_port()
 

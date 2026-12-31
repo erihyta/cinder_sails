@@ -21,9 +21,16 @@ var _picked: MeshInstance3D
 var _paths: MultiMeshInstance3D
 var _ends: MultiMeshInstance3D
 var _ribbon := ShaderMaterial.new()
+var _sheet: MeshInstance3D
+var _sheet_mat := ShaderMaterial.new()
+const LOOKS := ["separate lines", "banner", "stream", "shadow on the water"]
+var look := 1 ## experiment: V steps through LOOKS
 
 func setup(ocean: Ocean, air: Atmosphere) -> void:
-	for m: ShaderMaterial in [_flat, _round]:
+	_sheet_mat.shader = preload("res://client/shaders/path_sheet.gdshader")
+	_sheet_mat.set_shader_parameter("arc", SimWorld.BALL_ARC)
+	_sheet_mat.render_priority = 2
+	for m: ShaderMaterial in [_flat, _round, _sheet_mat]:
 		ocean.share_seabed(m)
 		air.track(m)
 	var plane := PlaneMesh.new()
@@ -50,6 +57,11 @@ func setup(ocean: Ocean, air: Atmosphere) -> void:
 	_ribbon.render_priority = 2
 	strip.material = _ribbon
 	_paths = _many(strip, true)
+	var cloth := strip.duplicate() as PlaneMesh
+	cloth.subdivide_width = 47
+	cloth.subdivide_depth = 31
+	cloth.material = null
+	_sheet = _add(cloth, _sheet_mat)
 	var dot := SphereMesh.new()
 	dot.radius = 1.0
 	dot.height = 2.0
@@ -99,8 +111,13 @@ func _draw_paths(sim: SimWorld, p: ShipState, nudge: Vector2, zoom: float, curso
 	var guns: int = p.def.guns
 	var n := mini(guns, PATHS)
 	_ribbon.set_shader_parameter("width", clampf(zoom * 0.0026, 0.10, 0.45))
-	_paths.visible = true
-	_ends.visible = true
+	_paths.visible = look == 0
+	_ends.visible = look == 0
+	_sheet.visible = look > 0
+	_sheet.position = Vector3(p.pos.x, 0, p.pos.y) # for sorting and culling only
+	var shots: Array[Vector4] = []
+	var more: Array[Vector4] = []
+	var tones: Array[Vector4] = []
 	_paths.multimesh.visible_instance_count = n
 	_ends.multimesh.visible_instance_count = n
 	for i in n:
@@ -111,6 +128,9 @@ func _draw_paths(sim: SimWorld, p: ShipState, nudge: Vector2, zoom: float, curso
 			paint = Color(PALE, 0.5) if p.reload_left(side, gun) > 0.0 else (FIRE if shot.ship != 0 else GOLD)
 		paint = paint.srgb_to_linear() # instance colours are not converted for us
 		var from: Vector2 = shot.from + nudge
+		shots.append(Vector4(from.x, from.y, (shot.dir as Vector2).angle(), shot.dist))
+		more.append(Vector4(shot.h0, shot.end, 0, 0))
+		tones.append(Vector4(paint.r, paint.g, paint.b, paint.a))
 		_paths.multimesh.set_instance_transform(i, Transform3D(Basis(), Vector3(from.x, 0, from.y)))
 		_paths.multimesh.set_instance_custom_data(i, Color((shot.dir as Vector2).angle(), shot.dist, shot.h0, shot.end))
 		_paths.multimesh.set_instance_color(i, paint)
@@ -119,6 +139,18 @@ func _draw_paths(sim: SimWorld, p: ShipState, nudge: Vector2, zoom: float, curso
 		var h: float = float(shot.h0) * (1.0 - t) + 4.0 * float(shot.dist) * SimWorld.BALL_ARC * t * (1.0 - t)
 		_ends.multimesh.set_instance_transform(i, Transform3D(Basis().scaled(Vector3.ONE * (clampf(zoom * 0.005, 0.22, 0.8) if shot.clear else 0.001)), Vector3(at.x, h + 0.2, at.y)))
 		_ends.multimesh.set_instance_color(i, paint)
+	if look > 0:
+		_drape(shots, more, tones, zoom)
+
+func _drape(shots: Array[Vector4], more: Array[Vector4], tones: Array[Vector4], zoom: float) -> void:
+	_sheet_mat.set_shader_parameter("count", shots.size())
+	while shots.size() < PATHS: # shader arrays have a fixed length
+		shots.append(shots[-1]); more.append(more[-1]); tones.append(tones[-1])
+	_sheet_mat.set_shader_parameter("shot", shots)
+	_sheet_mat.set_shader_parameter("more", more)
+	_sheet_mat.set_shader_parameter("paint", tones)
+	_sheet_mat.set_shader_parameter("look", look)
+	_sheet_mat.set_shader_parameter("line", clampf(zoom * 0.0042, 0.16, 0.7))
 
 func _many(mesh: Mesh, custom: bool) -> MultiMeshInstance3D:
 	var mm := MultiMesh.new()
