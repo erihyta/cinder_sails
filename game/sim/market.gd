@@ -50,9 +50,9 @@ static func deal(port: Dictionary, s: ShipState, good: String, n: int) -> int:
 	var held := int(s.cargo.get(good, 0))
 	if n > 0:
 		n = mini(n, int(s.def.cargo) - s.cargo_used())
-		while moved < n and s.gold >= price(port, good):
+		while moved < n and s.purse() >= price(port, good):
 			var cost := price(port, good)
-			s.gold -= cost
+			s.pay(cost)
 			s.paid[good] = float(s.paid.get(good, 0.0)) + cost
 			port.glut[good] -= 1.0
 			moved += 1

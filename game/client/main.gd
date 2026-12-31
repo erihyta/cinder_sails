@@ -133,7 +133,7 @@ func _process(delta: float) -> void:
 	if not player.alive and player.dead_time > 5.0:
 		sim.respawn(player)
 		rig.jump()
-		hud.toast("Towed back to port. What is left of your cargo and 15% of your gold lies in the wreck for five minutes.")
+		hud.toast("Towed back to port. What is left of your cargo and 15% of the gold aboard lies in the wreck for five minutes.")
 	_saved += delta
 	if _saved > 15.0:
 		_save_captain()
@@ -652,7 +652,7 @@ func _save_captain() -> void:
 		return
 	var f := FileAccess.open(SAVE, FileAccess.WRITE)
 	if f != null:
-		f.store_string(JSON.stringify({ ship = player.def.id, gold = player.gold, xp = player.xp, cargo = player.cargo, paid = player.paid, contract = Contracts.to_save(player), barrels = player.barrels, gear = player.gear, gear_owned = player.gear_owned, standing = player.standing, towns = sim.map.ports.map(func(p: Dictionary) -> float: return p.growth), chart = [player.chart.pos.x, player.chart.pos.y] if not player.chart.is_empty() else [], version = 1 }))
+		f.store_string(JSON.stringify({ ship = player.def.id, gold = player.gold, bank = player.bank, xp = player.xp, cargo = player.cargo, paid = player.paid, contract = Contracts.to_save(player), barrels = player.barrels, gear = player.gear, gear_owned = player.gear_owned, standing = player.standing, towns = sim.map.ports.map(func(p: Dictionary) -> float: return p.growth), chart = [player.chart.pos.x, player.chart.pos.y] if not player.chart.is_empty() else [], version = 1 }))
 
 ## Saves from before gear existed simply have none. Anything unknown is dropped.
 func _load_gear(d: Dictionary) -> void:
@@ -695,6 +695,7 @@ func _load_captain() -> void:
 		_load_gear(d)
 		player.setup(d.ship)
 		player.gold = int(d.get("gold", 0))
+		player.bank = maxi(0, int(d.get("bank", 0)))
 		player.xp = int(d.get("xp", 0))
 		var order: Array = d.get("barrels", []) if d.get("barrels") is Array else []
 		for i in mini(order.size(), SimWorld.BARRELS.size()):

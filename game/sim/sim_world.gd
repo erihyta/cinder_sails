@@ -909,9 +909,9 @@ func repair_cost(s: ShipState) -> int:
 
 func repair(s: ShipState) -> bool:
 	var cost := repair_cost(s)
-	if port_in_reach(s).is_empty() or cost <= 0 or s.gold < cost:
+	if port_in_reach(s).is_empty() or cost <= 0 or s.purse() < cost:
 		return false
-	s.gold -= cost
+	s.pay(cost)
 	s.hp = s.def.hp
 	s.sail_hp = 1.0
 	return true
@@ -941,9 +941,9 @@ func gear_cost(s: ShipState, id: String) -> int:
 func buy_gear(s: ShipState, id: String) -> bool:
 	var port := port_in_reach(s)
 	var have := int(s.gear_owned.get(id, 0))
-	if port.is_empty() or not Gear.ITEMS.has(id) or Towns.refuses(s, port) or have >= Gear.sold_at(port_number(port), id, port.level) or s.gold < gear_cost(s, id):
+	if port.is_empty() or not Gear.ITEMS.has(id) or Towns.refuses(s, port) or have >= Gear.sold_at(port_number(port), id, port.level) or s.purse() < gear_cost(s, id):
 		return false
-	s.gold -= gear_cost(s, id)
+	s.pay(gear_cost(s, id))
 	gain_gear(s, id, have + 1)
 	return true
 
@@ -956,9 +956,9 @@ func award_gear(s: ShipState, id: String, grade: int) -> int:
 
 ## Buys off the League's anger, just enough to be served again.
 func pay_fine(s: ShipState) -> bool:
-	if port_in_reach(s).is_empty() or not s.outlaw() or s.gold < Towns.fine(s):
+	if port_in_reach(s).is_empty() or not s.outlaw() or s.purse() < Towns.fine(s):
 		return false
-	s.gold -= Towns.fine(s)
+	s.pay(Towns.fine(s))
 	Towns.think(self, s, Towns.LEAGUE, Towns.OUTLAW + 1.0 - s.standing[Towns.LEAGUE])
 	return true
 
@@ -992,6 +992,14 @@ func grant_gear(s: ShipState) -> void:
 		s.gear_owned[id] = Gear.top_grade(id)
 	s.refit()
 
+## Every port has the same bank, and it asks no questions of outlaws.
+func bank_gold(s: ShipState) -> bool:
+	if port_in_reach(s).is_empty() or s.gold <= 0:
+		return false
+	s.bank += s.gold
+	s.gold = 0
+	return true
+
 func ship_cost(s: ShipState, d: Dictionary) -> int:
 	var port := port_in_reach(s)
 	return roundi(int(d.cost) * (Towns.price_factor(s, port) if not port.is_empty() else 1.0) / 10.0) * 10
@@ -1001,9 +1009,9 @@ func buy_ship(s: ShipState, ship_id: String) -> bool:
 	if port.is_empty() or Towns.refuses(s, port) or not ShipCatalog.has(ship_id) or s.def.id == ship_id:
 		return false
 	var d := ShipCatalog.by_id(ship_id)
-	if d.status != "playable" or port.level < Towns.level_for_tier(d.tier) or s.gold < ship_cost(s, d) or s.xp < int(d.xp) or s.cargo_used() > int(d.cargo):
+	if d.status != "playable" or port.level < Towns.level_for_tier(d.tier) or s.purse() < ship_cost(s, d) or s.xp < int(d.xp) or s.cargo_used() > int(d.cargo):
 		return false
-	s.gold -= ship_cost(s, d)
+	s.pay(ship_cost(s, d))
 	s.setup(ship_id)
 	events.append({ type = "refit", ship = s.id })
 	return true

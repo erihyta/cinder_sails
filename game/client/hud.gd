@@ -546,7 +546,7 @@ func _give(gold: int, xp: int) -> void:
 
 func _count_purse() -> void:
 	var p: ShipState = game.player
-	_purse.text = "%d gold   ·   %d XP   ·   captain tier %d" % [p.gold, p.xp, ShipCatalog.tier_for_xp(p.xp)]
+	_purse.text = "%d gold   ·   %d in the bank   ·   %d XP   ·   captain tier %d" % [p.gold, p.bank, p.xp, ShipCatalog.tier_for_xp(p.xp)]
 
 # --- Port screen ------------------------------------------------------------
 
@@ -575,9 +575,10 @@ func _fill_port() -> void:
 	var head := HBoxContainer.new()
 	_body.add_child(head)
 	_label(head, port.name, 34, GOLD, true)
-	_label(head, "%d gold   ·   hold %d / %d" % [p.gold, p.cargo_used(), p.def.cargo], 21, PAPER)
+	_label(head, "%d gold aboard   ·   %d in the bank   ·   hold %d / %d  " % [p.gold, p.bank, p.cargo_used(), p.def.cargo], 21, PAPER)
+	_button(head, "Bank the gold", p.gold > 0, func() -> void: sim.bank_gold(p)).tooltip_text = "Safe when your ship sinks. Every port has this bank, and what you buy is paid from it too."
 	var cost := sim.repair_cost(p)
-	_button(head, "Repair  %d g" % cost if cost > 0 else "Hull sound", cost > 0 and p.gold >= cost, func() -> void: sim.repair(p))
+	_button(head, "Repair  %d g" % cost if cost > 0 else "Hull sound", cost > 0 and p.purse() >= cost, func() -> void: sim.repair(p))
 	_button(head, "Set sail  [F]", true, toggle_port, false)
 
 	var tabs := HBoxContainer.new()
@@ -592,7 +593,7 @@ func _fill_port() -> void:
 	_label(_body, "%s town, level %d%s   ·   your standing: League %+d, Free Captains %+d" % [Towns.SIDE_NAMES[side], port.level, "  (%d of %d to the next)" % [port.growth, next] if next > 0.0 else "", roundi(p.standing[0]), roundi(p.standing[1])], 18, PAPER)
 	if Towns.refuses(p, port) and _tab in ["Market", "Contracts", "Shipyard"]:
 		_label(_body, "The League does not deal with outlaws. Pay for the harm done, or trade with the Free Captains.", 21, RED.lightened(0.25))
-		_button(_body, "Pay the fine  %d g" % Towns.fine(p), p.gold >= Towns.fine(p), func() -> void: sim.pay_fine(p)).size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		_button(_body, "Pay the fine  %d g" % Towns.fine(p), p.purse() >= Towns.fine(p), func() -> void: sim.pay_fine(p)).size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		_panel.reset_size()
 		return
 	match _tab:
@@ -620,7 +621,7 @@ func _fill_market(p: ShipState, sim: SimWorld, port: Dictionary) -> void:
 		for o in sim.map.ports:
 			if Market.wants(o, g): buyers.append(o.name)
 		_label(grid, "wanted here" if Market.wants(port, g) else ("made here, " if Market.makes(port, g) else "") + "wanted at " + ", ".join(buyers), 17, DIM, true)
-		var room: bool = p.cargo_used() < int(p.def.cargo) and p.gold >= price
+		var room: bool = p.cargo_used() < int(p.def.cargo) and p.purse() >= price
 		_button(grid, "Buy 5", room, _deal.bind(g, 5))
 		_button(grid, "Buy max", room, _deal.bind(g, 9999))
 		_button(grid, "Sell 5", held > 0, _deal.bind(g, -5))
@@ -633,15 +634,15 @@ func _fill_market(p: ShipState, sim: SimWorld, port: Dictionary) -> void:
 
 func _deal(good: String, n: int) -> void:
 	var p: ShipState = game.player
-	var gold := p.gold
+	var gold := p.purse()
 	var held := int(p.cargo.get(good, 0))
 	var paid := float(p.paid.get(good, 0.0))
 	if game.sim.trade(p, good, n):
 		var moved := int(p.cargo.get(good, 0)) - held
 		if moved > 0:
-			_deal_note = ("Bought %d %s for %d g" % [moved, good, gold - p.gold])
+			_deal_note = ("Bought %d %s for %d g" % [moved, good, gold - p.purse()])
 		else:
-			_deal_note = ("Sold %d %s for %d g   ·   profit %d g" % [-moved, good, p.gold - gold, p.gold - gold - roundi(paid - float(p.paid[good]))])
+			_deal_note = ("Sold %d %s for %d g   ·   profit %d g" % [-moved, good, p.purse() - gold, p.purse() - gold - roundi(paid - float(p.paid[good]))])
 
 func _fill_board(p: ShipState, sim: SimWorld, port: Dictionary) -> void:
 	if not p.contract.is_empty():
@@ -698,7 +699,7 @@ func _fill_yard(p: ShipState, sim: SimWorld, port: Dictionary) -> void:
 			_button(ships, "Town level %d" % Towns.level_for_tier(d.tier), false, Callable())
 		else:
 			var cost := sim.ship_cost(p, d)
-			_button(ships, "%d g" % cost if cost > 0 else "Take", p.gold >= cost and p.cargo_used() <= int(d.cargo), func() -> void: sim.buy_ship(p, d.id))
+			_button(ships, "%d g" % cost if cost > 0 else "Take", p.purse() >= cost and p.cargo_used() <= int(d.cargo), func() -> void: sim.buy_ship(p, d.id))
 
 ## Six places in two columns. Every row: what it is, what it does, and what can be done here.
 func _fill_gear(p: ShipState, sim: SimWorld, port: Dictionary) -> void:
@@ -738,7 +739,7 @@ func _gear_row(card: Control, p: ShipState, sim: SimWorld, port: Dictionary, id:
 	if have < Gear.top_grade(id):
 		var cost := sim.gear_cost(p, id)
 		if have < Gear.sold_at(port.number, id, port.level) and not Towns.refuses(p, port):
-			var b := _button(line, "%s  %d g" % ["Buy" if have == 0 else Gear.GRADES[have], cost], p.gold >= cost, func() -> void: sim.buy_gear(p, id))
+			var b := _button(line, "%s  %d g" % ["Buy" if have == 0 else Gear.GRADES[have], cost], p.purse() >= cost, func() -> void: sim.buy_gear(p, id))
 			b.tooltip_text = "%s: %s" % [Gear.title(id, have + 1), Gear.about(id, have + 1)]
 		else:
 			_label(line, _where(sim, id, have) if not Towns.refuses(p, port) else "", 16, Color(DIM, 0.7))

@@ -334,6 +334,10 @@ func run() -> void:
 		print("input: gear survives saving %s" % (p.gear == { Guns = "long_guns" } and p.gear_owned == { long_guns = 2 }))
 		await ui("Take off")
 		print("input: gear comes off %s" % p.gear.is_empty())
+		var all: int = p.purse()
+		await ui("Bank the gold"); await snap("port_bank")
+		print("input: port banks the gold %s" % (p.gold == 0 and p.bank == all and all > 0))
+		p.bank = 0
 		g.hud.toggle_port()
 	if want("contract"):
 		for kind: String in ["hunt", "help", "escort"]:

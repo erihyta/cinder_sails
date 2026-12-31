@@ -62,6 +62,7 @@ var ground_cd := 0.0
 
 # Economy
 var gold := 0
+var bank := 0 ## gold ashore: safe when the ship sinks, and any port pays from it
 var xp := 0
 var cargo := {}
 var paid := {} ## good -> gold given for what is aboard; nothing for what was fished up
@@ -171,3 +172,13 @@ func _raids(o: ShipState) -> bool:
 ## Goes after enemies, instead of running from them.
 func hunts() -> bool:
 	return faction == Faction.PIRATE or faction == Faction.PATROL
+
+## What the captain can pay with in port: the chest aboard and the bank.
+func purse() -> int:
+	return gold + bank
+
+## Only for port business. The gold aboard goes first, since that is what can be lost.
+func pay(n: int) -> void:
+	var aboard := mini(gold, n)
+	gold -= aboard
+	bank -= n - aboard

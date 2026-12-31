@@ -216,6 +216,21 @@ func _side_tests() -> void:
 func run_keep(w: SimWorld, ticks: int) -> void:
 	for i in ticks: w.step()
 
+func _bank_tests() -> void:
+	var w := SimWorld.new()
+	var s := w.add_ship("wayfarer", ShipState.Faction.PLAYER, open_water(w), 0.0, false)
+	s.gold = 1000; s.xp = 9999
+	check(not w.bank_gold(s) and s.gold == 1000, "no bank at sea")
+	s.pos = w.map.ports[0].pos; s.vel = Vector2.ZERO; s.speed = 0.0
+	check(w.bank_gold(s) and s.gold == 0 and s.bank == 1000 and not w.bank_gold(s), "gold goes into the bank")
+	s.gold = 100
+	check(w.buy_ship(s, "resolve") and s.gold == 0 and s.bank == 200, "a purchase takes the gold aboard first, then the bank")
+	check(not w.buy_ship(s, "bulwark") and s.bank == 200, "and never more than there is")
+	check(w.trade(s, "Rum", 1) and s.bank < 200 and s.bank >= 0, "the market is paid from it too")
+	s.gold = 100; var held := s.bank
+	w._sink(s); w.respawn(s)
+	check(s.gold == 85 and s.bank == held, "sinking costs only gold aboard")
+
 func _harm_tests() -> void:
 	var w := SimWorld.new(); w.map.heights.fill(-12.0)
 	var a := w.add_ship("resolve", ShipState.Faction.PLAYER, Vector2.ZERO, 0.0, false)
@@ -398,6 +413,7 @@ func _init() -> void:
 		_salvage_tests()
 		_wonder_tests()
 		_harm_tests()
+		_bank_tests()
 	if not "trade" in part:
 		_fight_tests()
 	print("%d failed" % fails)
