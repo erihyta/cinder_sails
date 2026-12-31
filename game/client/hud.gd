@@ -162,11 +162,15 @@ func _wind_rose(c: Vector2, r: float) -> void:
 func _gunnery(c: Vector2) -> void:
 	var p: ShipState = game.player
 	_card(Rect2(c - Vector2(300, 44), Vector2(600, 100)))
+	var facing := 0.0 # the side E would fire
+	if game.cursor != Vector2.INF:
+		facing = game.sim.side_towards(p, game.cursor)
+		if not game.sim.bears(p, facing, game.cursor): facing = 0.0
 	for side in 2:
 		var left: float = p.reload_port if side == 0 else p.reload_starboard
 		var ready := 1.0 - left / float(p.def.reload)
 		var x := c.x - 282 if side == 0 else c.x + 106
-		_text(Vector2(x + 88, c.y - 18), "PORT  [Q]" if side == 0 else "STARBOARD  [E]", 17, PAPER if left <= 0.0 else DIM, BOLD, 0.5)
+		_text(Vector2(x + 88, c.y - 18), ("PORT" if side == 0 else "STARBOARD") + ("  [E]" if facing == side * 2.0 - 1.0 else ""), 17, PAPER if left <= 0.0 else DIM, BOLD, 0.5)
 		var n: int = p.def.guns
 		var step := 176.0 / n
 		for i in n:

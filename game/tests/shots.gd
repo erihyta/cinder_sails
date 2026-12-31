@@ -26,6 +26,16 @@ func key(k: Key, hold: float) -> void:
 		Input.parse_input_event(e)
 		await wait(hold if down else 0.08)
 
+func point(world: Vector2) -> void:
+	root.warp_mouse(g.rig.cam.unproject_position(Vector3(world.x, 0, world.y)))
+	await wait(0.1)
+
+func press(k: Key, down: bool) -> void:
+	var e := InputEventKey.new()
+	e.physical_keycode = k; e.keycode = k; e.pressed = down
+	Input.parse_input_event(e)
+	await wait(0.25)
+
 func want(n: String) -> bool:
 	return only.is_empty() or only.has(n)
 
@@ -63,8 +73,17 @@ func run() -> void:
 		await wait(2.0); await key(KEY_D, 1.0)
 		var turn_ok := angle_difference(h0, p.heading) > 0.2 and p.speed > 2.0
 		var yaw0: float = g.rig.yaw
-		await key(KEY_RIGHT, 0.4); await key(KEY_E, 0.2)
-		print("input: W sail %s, D steer %s, arrows camera %s, E fire %s" % [sail_ok, turn_ok, absf(g.rig.yaw - yaw0) > 0.2, p.reload_starboard > 0.0])
+		await key(KEY_RIGHT, 0.4)
+		await point(p.pos + p.starboard() * 40.0)
+		await press(KEY_E, true)
+		var held_ok: bool = p.reload_starboard == 0.0 and p.reload_port == 0.0 and g.aiming_guns
+		await point(p.pos + p.starboard() * 40.0); await press(KEY_E, false)
+		var fired := p.reload_starboard > 0.0 and p.reload_port == 0.0
+		await press(KEY_E, true); await point(p.pos + p.forward() * 60.0); await press(KEY_E, false)
+		var blind_ok := p.reload_port == 0.0
+		await press(KEY_E, true); await point(p.pos - p.starboard() * 40.0); await press(KEY_E, false)
+		print("input: W sail %s, D steer %s, arrows camera %s" % [sail_ok, turn_ok, absf(g.rig.yaw - yaw0) > 0.2])
+		print("input: holding E waits %s, release fires starboard %s, blind spot holds fire %s, other side switches %s" % [held_ok, fired, blind_ok, p.reload_port > 0.0])
 		await key(KEY_S, 0.1)
 		print("input: S reefs %s" % (p.in_sail == 1))
 	if want("harbour"):
@@ -95,8 +114,11 @@ func run() -> void:
 		var a2 := foe("marigold", Vector2(16, -52), 0.5); a2.in_sail = 2; a2.speed = 7.0
 		g.rig.set_view(0.6, 52, 120)
 		await wait(0.6)
-		Input.warp_mouse(root.get_visible_rect().size * Vector2(0.60, 0.72))
-		await wait(0.4); await snap("aim_guns")
+		await press(KEY_E, true)
+		await point(a1.pos); await snap("aim_hit")
+		await point(p.pos + p.starboard() * 60.0 + p.forward() * 30.0); await snap("aim_water")
+		await point(p.pos + p.forward() * 50.0); await snap("aim_blind")
+		await press(KEY_E, false)
 		g.fire_port = true; await wait(0.4); g.fire_port = false; await snap("aim_reload")
 		g.rig.set_view(1.6, 34, 90); await wait(0.6); await snap("aim_low")
 		refit("anvil"); p.ability_cd = 0.0

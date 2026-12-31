@@ -80,6 +80,14 @@ func _init() -> void:
 	t.pos = s.pos + Vector2(10, 40)
 	check(w.auto_target(s, 1.0) == t and w.auto_target(s, -1.0) == null, "auto target is on the right side")
 
+	# The drawn path must tell the truth about a target that is not moving.
+	w.map.heights.fill(-10.0)
+	t.pos = s.pos + Vector2(4, 40); t.vel = Vector2.ZERO
+	var shot := w.predict(s, 1.0, t.pos, 0.0)
+	check(shot.ship == t.id, "path ends at the ship in the way")
+	check(w.predict(s, 1.0, t.pos + Vector2(40, 0), 0.0).ship == 0, "path past a ship runs on to the water")
+	check(w.bears(s, 1.0, s.pos + Vector2(0, 50)) and not w.bears(s, 1.0, s.pos + Vector2(50, 5)) and not w.bears(s, -1.0, s.pos + Vector2(-50, -5)), "ahead and astern are blind spots")
+
 	# Port side, and the mortar.
 	var a := w.add_ship("anvil", ShipState.Faction.PLAYER, open_water(w) + Vector2(0, -60), 0.0, false)
 	var u := w.add_ship("wayfarer", ShipState.Faction.PIRATE, a.pos + Vector2(80, 0), 0.0, false)
@@ -98,6 +106,21 @@ func _init() -> void:
 		check(w.map.height_at(p.pos) < -1.5, "%s dock is afloat (%.1f)" % [p.name, w.map.height_at(p.pos)])
 
 	# Server cost. Before the soak: Windows slows a windowless process down after about ten seconds.
+	w = SimWorld.new()
+	w.map.heights.fill(-10.0)
+	for i in 100:
+		var gunner := w.add_ship("valiant", ShipState.Faction.PLAYER if i % 2 else ShipState.Faction.PIRATE, Vector2(-600 + (i / 2) * 24.0, (i % 2) * 60.0), 0.0, false)
+		gunner.hp = 1e9; gunner.in_fire_port = true; gunner.in_fire_starboard = true
+	var spent := 0
+	var worst := 0
+	var most := 0
+	for i in 60:
+		var t1 := Time.get_ticks_usec()
+		w.step()
+		t1 = Time.get_ticks_usec() - t1
+		spent += t1; worst = maxi(worst, t1); most = maxi(most, w.shots.size())
+		w.events.clear()
+	print("bench: 100 frigates firing both sides, %d balls: %.1f ms per tick, worst %.1f" % [most, spent / 60000.0, worst / 1000.0])
 	for n: int in [20, 100]:
 		w = SimWorld.new()
 		while w.ships.size() < n:

@@ -9,9 +9,11 @@ const TICK := 1.0 / 30.0
 const HALF := WorldMap.SIZE / 2.0
 const DAY := 780.0
 const BALL_SPEED := 58.0
+const BALL_ARC := 0.06 ## peak of the arc, as a share of the distance
 const MORTAR_SPEED := 42.0
 const TRAVERSE := 0.6 ## how far guns swing fore and aft of the beam, radians
 const SAFE_RADIUS := 85.0
+const CELL := 32.0 ## size of the squares that sort ships for hit checks
 const PIRATES := 11
 const MERCHANTS := 7
 const ABILITY_TIME := { press_sail = 6.0, rapid_fire = 8.0, repair_crew = 8.0, brace = 6.0, mortar = 0.0 }
@@ -268,6 +270,46 @@ func _lay(s: ShipState, side: float, aim: Vector2) -> Vector2:
 	var to := aim - s.pos
 	return Vector2(clampf((s.starboard() * side).angle_to(to), -TRAVERSE, TRAVERSE), clampf(to.length(), 14.0, s.def.range))
 
+## Which side faces this point: -1 port, 1 starboard.
+func side_towards(s: ShipState, aim: Vector2) -> float:
+	return 1.0 if s.starboard().dot(aim - s.pos) > 0.0 else -1.0
+
+## Whether that side can swing far enough to fire at this point.
+func bears(s: ShipState, side: float, aim: Vector2) -> bool:
+	return absf((s.starboard() * side).angle_to(aim - s.pos)) <= TRAVERSE
+
+func _muzzle(s: ShipState, side: float, along: float) -> Vector2:
+	return s.pos + s.forward() * along * float(s.def.length) * 0.62 + s.starboard() * side * float(s.def.beam) * 0.5
+
+func _muzzle_height(s: ShipState) -> float:
+	return 1.4 + float(s.def.length) * 0.05
+
+## The flight of one gun's ball if it fired now, without the random spread, against
+## ships where they are now. `along` is the gun's place, -0.5 stern .. 0.5 bow.
+## `end` is the share of the flight before it hits a ship or land.
+func predict(s: ShipState, side: float, aim: Vector2, along: float) -> Dictionary:
+	var beam := s.starboard() * side
+	var lay := _lay(s, side, aim)
+	var clear := bears(s, side, aim)
+	var shot := { from = _muzzle(s, side, along), dir = beam.rotated(lay.x) if clear else (aim - s.pos).normalized(), dist = lay.y, h0 = _muzzle_height(s), end = 1.0, ship = 0 }
+	if not clear:
+		return shot
+	var near: Array[ShipState] = []
+	for o: ShipState in ships.values():
+		if o.alive and s.hostile_to(o) and o.pos.distance_to(s.pos) < lay.y + 60.0:
+			near.append(o)
+	var steps := ceili(lay.y / (BALL_SPEED * TICK))
+	for i in range(1, steps):
+		var t := float(i) / steps
+		var p: Vector2 = shot.from + shot.dir * lay.y * t
+		var h: float = shot.h0 * (1.0 - t) + 4.0 * lay.y * BALL_ARC * t * (1.0 - t)
+		var hit := _ball_hit(p, h, s, near)
+		if hit != null or map.height_at(p) > h:
+			shot.end = t
+			shot.ship = hit.id if hit != null else 0
+			break
+	return shot
+
 func _fire_queue(dt: float) -> void:
 	for i in range(_queue.size() - 1, -1, -1):
 		var q := _queue[i]
@@ -279,15 +321,15 @@ func _fire_queue(dt: float) -> void:
 		if s == null or not s.alive:
 			continue
 		var beam: Vector2 = s.starboard() * float(q.side)
-		var from: Vector2 = s.pos + s.forward() * float(q.along) * float(s.def.length) * 0.62 + beam * float(s.def.beam) * 0.5
+		var from := _muzzle(s, q.side, q.along)
 		var target: ShipState = ships.get(q.target)
 		if target != null and target.alive and not s.ai:
 			q.aim = auto_aim(s, target) # each gun of the roll is laid as it fires
 		var lay := _lay(s, q.side, q.aim)
 		var dir := beam.rotated(lay.x + rng.randfn(0.0, 0.022))
 		var dist := clampf(lay.y * rng.randf_range(0.94, 1.06), 14.0, s.def.range)
-		var height := 1.4 + float(s.def.length) * 0.05
-		_shoot(s, from, dir, dist, BALL_SPEED, height, dist * 0.06, s.def.ball, 0.0, int(q.ammo))
+		var height := _muzzle_height(s)
+		_shoot(s, from, dir, dist, BALL_SPEED, height, dist * BALL_ARC, s.def.ball, 0.0, int(q.ammo))
 		events.append({ type = "cannon", ship = s.id, pos = from, dir = dir, height = height })
 
 func _fire_mortar(s: ShipState) -> void:
@@ -328,7 +370,31 @@ func _shoot(s: ShipState, from: Vector2, dir: Vector2, dist: float, speed: float
 	shots.append({ id = _next_id, owner = s.id, from = from, pos = from, prev = from, dir = dir, dist = dist, speed = speed, h0 = h0, arc = arc, h = h0, prev_h = h0, t = 0.0, dmg = dmg, radius = radius, ammo = ammo })
 	_next_id += 1
 
+## Living ships by map square. A ship is listed in every square it touches, so a ball
+## only has to look at the ships in its own.
+func _ship_grid() -> Dictionary:
+	var grid := {}
+	for s: ShipState in ships.values():
+		if not s.alive:
+			continue
+		var half := Vector2.ONE * float(s.def.length) * 0.5
+		var a := Vector2i(((s.pos - half) / CELL).floor())
+		var b := Vector2i(((s.pos + half) / CELL).floor())
+		for x in range(a.x, b.x + 1):
+			for y in range(a.y, b.y + 1):
+				var key := Vector2i(x, y)
+				if grid.has(key):
+					grid[key].append(s)
+				else:
+					var list: Array[ShipState] = [s]
+					grid[key] = list
+	return grid
+
 func _move_shots(dt: float) -> void:
+	if shots.is_empty():
+		return
+	var grid := _ship_grid()
+	var nobody: Array[ShipState] = []
 	for i in range(shots.size() - 1, -1, -1):
 		var b := shots[i]
 		b.t += dt * b.speed / b.dist
@@ -342,7 +408,10 @@ func _move_shots(dt: float) -> void:
 				_blast(b)
 				gone = true
 		else:
-			var hit := _ball_hit(b)
+			var near: Array[ShipState] = grid.get(Vector2i(((b.pos as Vector2) / CELL).floor()), nobody)
+			var hit: ShipState = null
+			if not near.is_empty():
+				hit = _ball_hit(b.pos, b.h, ships.get(b.owner), near)
 			if hit != null:
 				var chain: bool = b.ammo == ShipState.Ammo.CHAIN
 				_damage(hit, float(b.dmg) * (0.3 if chain else 1.0), 0.028 * 1600.0 / float(hit.def.hp) if chain else 0.004, b.owner)
@@ -354,14 +423,13 @@ func _move_shots(dt: float) -> void:
 		if gone:
 			shots.remove_at(i)
 
-func _ball_hit(b: Dictionary) -> ShipState:
-	var shooter: ShipState = ships.get(b.owner)
-	for s: ShipState in ships.values():
-		if not s.alive or s.id == b.owner:
+func _ball_hit(at: Vector2, h: float, shooter: ShipState, near: Array[ShipState]) -> ShipState:
+	for s in near:
+		if not s.alive or s == shooter:
 			continue
-		var rel: Vector2 = b.pos - s.pos
+		var rel := at - s.pos
 		var half: float = float(s.def.length) * 0.5
-		if rel.length_squared() > half * half or b.h > 2.4 + float(s.def.length) * 0.09:
+		if rel.length_squared() > half * half or h > 2.4 + float(s.def.length) * 0.09:
 			continue
 		if shooter != null and not shooter.hostile_to(s):
 			continue # no friendly fire
