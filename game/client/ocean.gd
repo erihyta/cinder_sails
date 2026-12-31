@@ -33,13 +33,13 @@ func share_seabed(m: ShaderMaterial) -> void:
 	m.set_shader_parameter("seabed", _bed)
 	m.set_shader_parameter("map_size", WorldMap.SIZE)
 
-func advance(delta: float, focus: Vector3) -> void:
+func advance(delta: float, around: Vector3) -> void:
 	time += delta
 	RenderingServer.global_shader_parameter_set("sea_time", time)
 	RenderingServer.global_shader_parameter_set("sea_state", sea_state)
 	# Moving by whole cells of the coarsest ring keeps every vertex on a fixed
 	# world grid, so waves never shimmer as the camera travels.
-	global_position = Vector3(snappedf(focus.x, _snap), 0.0, snappedf(focus.z, _snap))
+	global_position = Vector3(snappedf(around.x, _snap), 0.0, snappedf(around.z, _snap))
 
 func focus() -> Vector2:
 	return Vector2(global_position.x, global_position.z)

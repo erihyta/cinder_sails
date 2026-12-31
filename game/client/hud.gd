@@ -169,9 +169,9 @@ func _gunnery(c: Vector2) -> void:
 	for side in 2:
 		var way := side * 2.0 - 1.0
 		var n: int = p.def.guns
-		var ready := p.loaded(way)
+		var full := p.loaded(way) == n
 		var x := c.x - 282 if side == 0 else c.x + 106
-		_text(Vector2(x + 88, c.y - 18), ("PORT" if side == 0 else "STARBOARD") + ("  [E]" if facing == way else ""), 17, PAPER if ready == n else DIM, BOLD, 0.5)
+		_text(Vector2(x + 88, c.y - 18), ("PORT" if side == 0 else "STARBOARD") + ("  [E]" if facing == way else ""), 17, PAPER if full else DIM, BOLD, 0.5)
 		# One cell a gun, stern on the left; each fills as it loads.
 		var step := 176.0 / n
 		for i in n:

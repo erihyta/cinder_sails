@@ -266,17 +266,17 @@ static func _fittings(st: SurfaceTool, d: Dictionary, L: float, B: float) -> voi
 		_cylinder(st, Vector3(L * 0.01, deck, 0), Vector3(L * 0.01, deck + 0.35, 0), B * 0.24, B * 0.22, WOOD_DARK, 12)
 		_cylinder(st, Vector3(0, deck + 0.3, 0), Vector3(L * 0.05, deck + 0.5 + L * 0.055, 0), B * 0.13, B * 0.15, IRON, 12)
 
-static func _boat(st: SurfaceTool, c: Vector3, len: float, w: float, col := Color(0.80, 0.74, 0.62)) -> void:
+static func _boat(st: SurfaceTool, c: Vector3, span: float, w: float, col := Color(0.80, 0.74, 0.62)) -> void:
 	const S := 8
 	for i in S:
 		var t0 := float(i) / S
 		var t1 := float(i + 1) / S
-		var p := func(t: float, y: float, k: float) -> Vector3: return c + Vector3((t - 0.5) * len, y * w + pow(absf(t - 0.5) * 2.0, 2.0) * w * 0.25, sqrt(maxf(0.0, 1.0 - pow(absf(t * 1.9 - 0.85) / 1.06, 2.6))) * w * k)
+		var p := func(t: float, y: float, k: float) -> Vector3: return c + Vector3((t - 0.5) * span, y * w + pow(absf(t - 0.5) * 2.0, 2.0) * w * 0.25, sqrt(maxf(0.0, 1.0 - pow(absf(t * 1.9 - 0.85) / 1.06, 2.6))) * w * k)
 		for side: float in [-1.0, 1.0]:
 			_quad(st, p.call(t0, 0.35, side), p.call(t1, 0.35, side), p.call(t1, -0.45, side * 0.35), p.call(t0, -0.45, side * 0.35), col, side < 0.0)
 		_quad(st, p.call(t0, 0.05, -0.9), p.call(t1, 0.05, -0.9), p.call(t1, 0.05, 0.9), p.call(t0, 0.05, 0.9), WOOD, false)
 	for t: float in [0.3, 0.5, 0.7]:
-		_box(st, c + Vector3((t - 0.5) * len, w * 0.18, 0), Vector3(len * 0.025, 0.03, w * 0.8), DECK)
+		_box(st, c + Vector3((t - 0.5) * span, w * 0.18, 0), Vector3(span * 0.025, 0.03, w * 0.8), DECK)
 
 # --- Sails ------------------------------------------------------------------
 
@@ -302,21 +302,21 @@ static func _square_sails(L: float, B: float, h: float, n: int, marked: bool) ->
 	sp.generate_normals()
 	return sp.commit(m)
 
-static func _fore_aft_sail(len: float, h: float, lateen: bool, marked: bool) -> ArrayMesh:
+static func _fore_aft_sail(span: float, h: float, lateen: bool, marked: bool) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var sp := SurfaceTool.new()
 	sp.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var foot := len * 0.72
+	var foot := span * 0.72
 	if lateen:
-		var a := Vector3(len * 0.30, h * 0.26, 0.12)
-		var b := Vector3(-len * 0.52, h * 1.02, 0.12)
-		_sheet(st, a, b, Vector3(len * 0.22, h * 0.20, 0.12), Vector3(-foot, h * 0.18, 0.12), len * 0.18, false, false)
+		var a := Vector3(span * 0.30, h * 0.26, 0.12)
+		var b := Vector3(-span * 0.52, h * 1.02, 0.12)
+		_sheet(st, a, b, Vector3(span * 0.22, h * 0.20, 0.12), Vector3(-foot, h * 0.18, 0.12), span * 0.18, false, false)
 		_cylinder(sp, a, b, 0.07, 0.05, WOOD, 5)
 	else:
 		var throat := Vector3(-0.15, h * 0.70, 0)
 		var peak := Vector3(-foot * 0.72, h * 0.98, 0)
-		_sheet(st, throat, peak, Vector3(-0.15, h * 0.13, 0), Vector3(-foot, h * 0.15, 0), len * 0.17, false, marked)
+		_sheet(st, throat, peak, Vector3(-0.15, h * 0.13, 0), Vector3(-foot, h * 0.15, 0), span * 0.17, false, marked)
 		_cylinder(sp, throat, peak, 0.08, 0.05, WOOD, 5)
 		_cylinder(sp, Vector3(0, h * 0.12, 0), Vector3(-foot * 1.04, h * 0.14, 0), 0.09, 0.06, WOOD, 5)
 	var m := st.commit()
@@ -339,14 +339,14 @@ static func _flag(s: float) -> ArrayMesh:
 	return st.commit()
 
 ## A subdivided four-corner sheet carrying the data sail.gdshader needs.
-static func _sheet(st: SurfaceTool, tl: Vector3, tr: Vector3, bl: Vector3, br: Vector3, depth: float, square: bool, marked: bool) -> void:
+static func _sheet(st: SurfaceTool, top_left: Vector3, top_right: Vector3, bl: Vector3, br: Vector3, depth: float, square: bool, marked: bool) -> void:
 	const U := 8
 	const V := 6
 	var at := func(u: float, v: float) -> void:
-		var top := tl.lerp(tr, u)
+		var top := top_left.lerp(top_right, u)
 		var p := top.lerp(bl.lerp(br, u), v)
 		# Square sails have a hollow foot.
-		if square: p.y += sin(u * PI) * v * v * (tl.y - bl.y) * 0.14
+		if square: p.y += sin(u * PI) * v * v * (top_left.y - bl.y) * 0.14
 		st.set_uv(Vector2(u, v))
 		st.set_uv2(Vector2(depth, top.y - p.y))
 		st.set_color(Color(1.0 if marked else 0.0, 0, 0, 1.0 if square else 0.0))

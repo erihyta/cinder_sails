@@ -137,7 +137,7 @@ func update(alpha: float, delta: float, wind_to: float, night: float, detail: bo
 		_lamp.light_energy = night * 2.2
 		_lamp.visible = night > 0.05
 	_damage_fx(B)
-	_update_wake(delta, fwd, right, L, B)
+	_update_wake(fwd, right, L, B)
 
 func _damage_fx(B: float) -> void:
 	var ratio: float = state.hp / float(state.def.hp)
@@ -152,7 +152,7 @@ func _damage_fx(B: float) -> void:
 		_smoke = null
 		_fire = null
 
-func _update_wake(delta: float, fwd: Vector2, right: Vector2, L: float, B: float) -> void:
+func _update_wake(fwd: Vector2, right: Vector2, L: float, B: float) -> void:
 	var changed := false
 	while not _trail.is_empty() and ocean.time - float(_trail[0].born) > WAKE_LIFE:
 		_trail.pop_front()
