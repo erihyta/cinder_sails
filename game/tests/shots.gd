@@ -134,6 +134,7 @@ func run() -> void:
 		await point(a1.pos); await snap("aim_hit")
 		await point(p.pos + p.starboard() * 60.0 + p.forward() * 30.0); await snap("aim_water")
 		await point(p.pos + p.forward() * 50.0); await snap("aim_blind")
+		g.rig.set_view(0.6, 55, 190); await wait(0.5); await point(p.pos + p.starboard() * 60.0); await snap("aim_range"); g.rig.set_view(0.6, 52, 120); await wait(0.5)
 		refit("majesty"); await point(p.pos + p.starboard().rotated(-0.62) * 60.0); await snap("aim_part")
 		await press(KEY_E, false); await wait(0.2); await snap("aim_part_fired")
 		refit("resolve")

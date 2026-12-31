@@ -1,19 +1,20 @@
 class_name AimGuide
 extends Node3D
 ## Marks on the water that show what the guns will do: an outline round the ship
-## each side would auto-aim at, the firing arcs, the
-## flight paths while aiming, and the mortar's landing circle. Asks the sim, so it never disagrees with it.
+## each side would auto-aim at, the flight paths and gun range while aiming, and the
+## mortar's landing circle. Asks the sim, so it never disagrees with it.
 
 const GOLD := Color(1.0, 0.80, 0.36)
 const PALE := Color(0.92, 0.97, 1.0)
 const FIRE := Color(1.0, 0.42, 0.18)
 const BLIND := Color(1.0, 0.16, 0.10)
 const PATHS := 9 ## most paths drawn; bigger broadsides skip some guns
-const NEAR := 1.7 ## arcs appear once an enemy is within this many gun ranges
+const RIM := Color(0.50, 0.86, 1.0)
 
 var _flat := _material(0)
-var _fan := _material(1)
-var _arcs: Array[MeshInstance3D] = []
+var _round := _material(1)
+var _range: MeshInstance3D
+var _range_shown := 0.0
 var _targets: Array[MeshInstance3D] = []
 var _mortar: MeshInstance3D
 var _picked: MeshInstance3D
@@ -22,20 +23,20 @@ var _ends: MultiMeshInstance3D
 var _ribbon := ShaderMaterial.new()
 
 func setup(ocean: Ocean, air: Atmosphere) -> void:
-	for m: ShaderMaterial in [_flat, _fan]:
+	for m: ShaderMaterial in [_flat, _round]:
 		ocean.share_seabed(m)
 		air.track(m)
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(2, 2)
 	plane.subdivide_width = 15
 	plane.subdivide_depth = 11
-	var fan := PlaneMesh.new() # x -1..1 across the arc, z 0..1 along the range
-	fan.size = Vector2(2, 1)
-	fan.center_offset = Vector3(0, 0, 0.5)
-	fan.subdivide_width = 15
-	fan.subdivide_depth = 23
+	var band := PlaneMesh.new() # x -1..1 round the circle, z 0..1 across its band
+	band.size = Vector2(2, 1)
+	band.center_offset = Vector3(0, 0, 0.5)
+	band.subdivide_width = 191
+	band.subdivide_depth = 5
+	_range = _add(band, _round)
 	for i in 2:
-		_arcs.append(_add(fan, _fan))
 		_targets.append(_add(plane, _flat))
 	_mortar = _add(plane, _flat)
 	_picked = _add(plane, _flat)
@@ -69,16 +70,15 @@ func update(sim: SimWorld, p: ShipState, views: Dictionary, zoom: float, cursor:
 		n.visible = false
 	if not p.alive:
 		return
-	for m: ShaderMaterial in [_flat, _fan]:
+	for m: ShaderMaterial in [_flat, _round]:
 		m.set_shader_parameter("width", clampf(zoom * 0.0042, 0.16, 0.7))
 	var view: ShipView = views[p.id]
-	var reach: float = p.def.range
-	var foe_near := sim.nearest_enemy(p, reach * NEAR) != null
+	_range_shown = move_toward(_range_shown, 1.0 if guns else 0.0, get_process_delta_time() * 6.0)
+	if _range_shown > 0.0:
+		_show(_range, view.flat_pos, Vector2.RIGHT, Vector2(p.def.range, 0.0), Color(RIM, 0.60 * _range_shown), 0.24)
 	for i in 2:
 		var side := -1.0 if i == 0 else 1.0
 		var loaded := p.loaded(side) * 2 >= int(p.def.guns) # half the side or more
-		if foe_near or guns:
-			_show(_arcs[i], view.flat_pos, p.starboard() * side, Vector2(reach, SimWorld.TRAVERSE), Color(GOLD if loaded else PALE, 0.50 if loaded else 0.20), 0.06)
 		var t := sim.auto_target(p, side)
 		if t != null and views.has(t.id):
 			_show(_targets[i], (views[t.id] as ShipView).flat_pos, t.forward(), Vector2(float(t.def.length) * 0.42, float(t.def.beam) * 0.5 + 2.2), Color(GOLD if loaded else PALE, 1.0 if loaded else 0.45), 0.14)
