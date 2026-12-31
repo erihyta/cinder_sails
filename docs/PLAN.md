@@ -1,6 +1,6 @@
 # Plan: skills, ramming, gear and life outside fighting
 
-Status: steps 1 to 4 are built (four barrels and Ramming Speed, slots by tier, chosen in port, used by AI; ramming by the bow; 19 items of gear, `sim/gear.gd`). Gear is sold in ports only so far; named pirates, wrecks and treasure bring theirs with steps 5 and 6. The rest is a proposal. All numbers are starting points to tune by playing.
+Status: steps 1 to 5 are built (four barrels and Ramming Speed, slots by tier, chosen in port, used by AI; ramming by the bow; 19 items of gear, `sim/gear.gd`). Step 5 (`sim/market.gd`, `sim/contracts.gd`) has four kinds of contract: deliver, escort, hunt and help; smuggling waits for patrols and standing in step 6. Gear comes from ports and named pirates; wrecks and treasure bring theirs with step 6. The rest is a proposal. All numbers are starting points to tune by playing.
 
 ## The idea in one paragraph
 

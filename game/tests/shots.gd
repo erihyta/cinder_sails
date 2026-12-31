@@ -313,6 +313,14 @@ func run() -> void:
 		place(g.sim.map.ports[0].pos, 1.0); p.gold = 1200; p.xp = 200; p.in_sail = 0; p.speed = 0.0
 		p.gear = {}; p.gear_owned = {}; p.refit()
 		await wait(0.4); g.hud.toggle_port(); await wait(0.3); await snap("port")
+		await ui("Buy max"); await snap("port_bought")
+		print("input: port sells goods %s" % (p.cargo_used() > 0 and p.gold < 1200))
+		await ui("Sell all")
+		print("input: selling back returns the gold %s" % (p.gold == 1200))
+		await ui("Contracts"); await snap("port_board"); await ui("Take")
+		print("input: port gives a contract %s" % (not p.contract.is_empty())); await snap("port_taken")
+		await ui("Call it off")
+		print("input: contract called off %s" % p.contract.is_empty())
 		await ui("Shipyard"); await snap("port_yard")
 		await ui("Skills"); await snap("port_skills"); await ui("Fog")
 		print("input: port puts fog in slot 1 %s" % (p.barrels[0] == 3))
@@ -327,6 +335,19 @@ func run() -> void:
 		await ui("Take off")
 		print("input: gear comes off %s" % p.gear.is_empty())
 		g.hud.toggle_port()
+	if want("contract"):
+		for kind: String in ["hunt", "help", "escort"]:
+			var home: Dictionary = g.sim.map.ports[0]
+			place(home.pos, 1.0); p.in_sail = 0; p.speed = 0.0; g.sim.carry(p, 0, 2)
+			for i in 300:
+				home.board.clear(); home.board.append(Contracts._make(g.sim, home))
+				if home.board[0].kind == kind: break
+			var took: bool = Contracts.take(g.sim, p, home.board[0].id)
+			var o: ShipState = g.sim.ships[p.contract.ship]
+			place(o.pos + Vector2(0, 45), 0.0)
+			await wait(1.5); await snap("contract_" + kind)
+			print("input: contract %s at sea %s" % [kind, took and not p.contract.is_empty()])
+			Contracts.end(g.sim, p, false, "called off")
 	if want("big"):
 		refit("colossus"); place(Vector2(-60, 20), 0.3); p.in_sail = 3; p.speed = 7.0
 		foe("majesty", Vector2(20, 50), 0.3, ShipState.Faction.PLAYER).in_sail = 3

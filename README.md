@@ -20,7 +20,7 @@ Open `game/project.godot` in Godot 4.8 and press F5.
 | Shift | class ability (siege mortar: hold to see where it lands, release to fire) |
 | Left click a ship | your guns prefer it while it is in range and arc; click water to clear |
 | R | round shot / chain shot (chain tears sails) |
-| F | enter port: trade, repair, buy ships, choose skills (explosive, fire, repair and fog barrels, Ramming Speed), buy and fit gear |
+| F | enter port: trade eight goods, take a contract, repair, buy ships, choose skills (explosive, fire, repair and fog barrels, Ramming Speed), buy and fit gear |
 | Hold Space | swing round on the bow anchor, if one is fitted |
 | Right-drag, Left / Right arrows (or Z / C) | turn and tilt the camera |
 | Wheel | zoom |

@@ -16,6 +16,7 @@ const BATTERY := 0.62 ## length of the gun deck, as a share of the ship
 const CREW := 0.12 ## how much faster or slower a gun may load each time
 const SPREAD := 0.5 ## length of the line a broadside lands on, as a share of the gun deck
 const SAFE_RADIUS := 85.0
+const PORT_REACH := 34.0 ## metres from the dock at which a ship can trade
 const CELL := 32.0 ## size of the squares that sort ships for hit checks
 const PIRATES := 11
 const MERCHANTS := 7
@@ -55,6 +56,9 @@ const SEE_CLOSE := 15.0 ## metres of water between two ships at which fog no lon
 
 var map: WorldMap
 var rng := RandomNumberGenerator.new()
+var trade_rng := RandomNumberGenerator.new() ## for prices and contracts, so they do not change how fights go
+var news := {} ## the last shortage: {port, good}
+var last_contract := 0
 var time := 0.0
 var wind_to := 0.6 ## direction the wind blows towards
 var wind_strength := 1.0
@@ -72,6 +76,9 @@ var _next_id := 1
 func _init(p_seed := 7) -> void:
 	map = WorldMap.new(p_seed)
 	rng.seed = p_seed
+	trade_rng.seed = p_seed + 99
+	for port in map.ports:
+		Contracts.fill(self, port)
 
 func add_ship(ship_id: String, faction: ShipState.Faction, pos: Vector2, heading := 0.0, ai := true) -> ShipState:
 	var s := ShipState.new()
@@ -112,11 +119,7 @@ func _spawn_npc(faction: ShipState.Faction) -> void:
 		# Waters get rougher away from the middle of the map.
 		var danger := clampf(p.length() / 620.0 + rng.randf_range(-0.25, 0.2), 0.0, 1.0)
 		var tier := 1 if danger < 0.5 else (2 if danger < 0.88 else 3)
-		var pick: Array[Dictionary] = ShipCatalog.playable().filter(func(d: Dictionary) -> bool:
-			return int(d.tier) == tier and (d.cls == "trader") == (faction == ShipState.Faction.MERCHANT))
-		if pick.is_empty():
-			pick = [ShipCatalog.by_id("harvest")]
-		var s := add_ship(pick[rng.randi_range(0, pick.size() - 1)].id, faction, p, rng.randf() * TAU)
+		var s := add_ship(pick_ship(tier, faction == ShipState.Faction.MERCHANT, rng), faction, p, rng.randf() * TAU)
 		s.ai_side = 1.0 if rng.randf() < 0.5 else -1.0
 		if faction == ShipState.Faction.MERCHANT:
 			carry(s, 0, Barrel.FOG)
@@ -125,6 +128,12 @@ func _spawn_npc(faction: ShipState.Faction) -> void:
 			carry(s, 0, [Barrel.EXPLOSIVE, Barrel.FIRE, Barrel.REPAIR, Barrel.RAM][rng.randi_range(0, 3)])
 			s.slots = 1
 		return
+
+## A ship of this tier for the computer to sail.
+func pick_ship(tier: int, trader: bool, dice := trade_rng) -> String:
+	var pick: Array[Dictionary] = ShipCatalog.playable().filter(func(d: Dictionary) -> bool:
+		return int(d.tier) == tier and (d.cls == "trader") == trader)
+	return pick[dice.randi_range(0, pick.size() - 1)].id if not pick.is_empty() else ("harvest" if trader else "valiant")
 
 func in_safe_water(s: ShipState) -> bool:
 	return s.pos.distance_to(map.nearest_port(s.pos).pos) < SAFE_RADIUS and s.since_hit > 4.0
@@ -154,6 +163,8 @@ func step() -> void:
 	_move_shots(dt)
 	_zones(dt)
 	_crates(dt)
+	_trade_winds()
+	Contracts.step(self, dt)
 	_cleanup()
 
 # --- Movement ---------------------------------------------------------------
@@ -330,7 +341,7 @@ func _timers(s: ShipState, dt: float) -> void:
 		if s.def.ability == "repair_crew":
 			s.hp = minf(s.def.hp, s.hp + float(s.def.hp) * 0.25 / 8.0 * dt)
 	s.hp = minf(s.def.hp, s.hp + float(s.def.hp) * float(s.def.mend) / 60.0 * dt)
-	if s.since_hit > 8.0:
+	if s.since_hit > 8.0 and not s.stricken:
 		s.sail_hp = minf(1.0, s.sail_hp + 0.03 * dt)
 		s.hp = minf(s.def.hp, s.hp + float(s.def.hp) * 0.004 * dt)
 	if s.in_ability and s.ability_cd <= 0.0:
@@ -489,10 +500,14 @@ func throw_time(dist: float) -> float:
 	return maxf(dist / THROW_SPEED, THROW_TIME)
 
 ## Where a barrel comes down for this aim. INF asks the crew: repairs and fog go just
-## ahead of the own bow, the others lead the picked ship, or else the nearest enemy.
+## ahead of the own bow (or to the ship a contract is about), the others lead the picked ship, or else the nearest enemy.
 ## INF back when there is nobody in reach.
 func throw_landing(s: ShipState, kind: int, aim: Vector2) -> Vector2:
 	var far := throw_range(s)
+	if kind == Barrel.REPAIR and aim == Vector2.INF and s.contract.get("kind") == "help":
+		var hurt: ShipState = ships.get(s.contract.ship)
+		if hurt != null and hurt.pos.distance_to(s.pos) < far:
+			return hurt.pos
 	if BARRELS[kind].own:
 		return _within(s, s.pos + s.vel * 1.2 if aim == Vector2.INF else aim, 1.0, far)
 	if aim == Vector2.INF:
@@ -730,6 +745,8 @@ func fire_between(a: Vector2, b: Vector2, room: float) -> bool:
 func _damage(s: ShipState, amount: float, sail: float, by: int, burning := false) -> void:
 	if not s.alive:
 		return
+	if s.stricken: # strays from the fight around it should not undo the captain's work
+		amount *= 0.25
 	if by != 0:
 		if not burning: # armour stops iron, not fire
 			amount = maxf(amount * 0.35, amount - float(s.def.armor))
@@ -760,8 +777,12 @@ func _sink(s: ShipState) -> void:
 	events.append({ type = "sink", ship = s.id, pos = s.pos, by = s.last_hit_by, xp = xp })
 	if s.ai and (not betrayed or killer.ai):
 		for i in 1 + int(s.def.tier):
-			crates.append({ id = _next_id, pos = s.pos + Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(2, 9), gold = rng.randi_range(25, 60), life = 90.0 })
+			crates.append({ id = _next_id, pos = s.pos + Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(2, 9), gold = rng.randi_range(25, 60), good = "", n = 0, life = 90.0 })
 			_next_id += 1
+		for good: String in s.cargo: # half of a merchant's goods float, in two crates
+			for i in 2:
+				crates.append({ id = _next_id, pos = s.pos + Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(4, 11), gold = 0, good = good, n = maxi(1, int(s.cargo[good]) / 4), life = 90.0 })
+				_next_id += 1
 
 # --- Loot, ports, upkeep ----------------------------------------------------
 
@@ -771,47 +792,68 @@ func _crates(dt: float) -> void:
 		c.life -= dt
 		var taken := false
 		for s: ShipState in ships.values():
-			if s.alive and not s.ai:
+			if s.alive and not s.ai and (c.good == "" or s.cargo_used() < int(s.def.cargo)):
 				var d: float = s.pos.distance_to(c.pos)
 				if d < 22.0:
 					c.pos = (c.pos as Vector2).move_toward(s.pos, 16.0 * dt)
 				if d < float(s.def.beam) * 0.5 + 3.0:
 					s.gold += int(c.gold)
-					events.append({ type = "loot", ship = s.id, pos = c.pos, gold = c.gold })
+					var n := mini(c.n, int(s.def.cargo) - s.cargo_used())
+					if c.good != "":
+						s.cargo[c.good] = int(s.cargo.get(c.good, 0)) + n
+					events.append({ type = "loot", ship = s.id, pos = c.pos, gold = c.gold, good = c.good, n = n })
 					taken = true
 					break
 		if taken or c.life <= 0.0:
 			crates.remove_at(i)
 
+## Prices settle and boards change. Once a second is plenty.
+func _trade_winds() -> void:
+	var tick := roundi(time / TICK)
+	if tick % 30 != 0:
+		return
+	var second := tick / 30
+	for port in map.ports:
+		Market.fade(port, 1.0, storm)
+		if (second + int(port.number) * 15) % int(Contracts.RENEW) == 0:
+			if (port.board as Array).size() >= Contracts.BOARD:
+				port.board.pop_front()
+			port.board.append(Contracts._make(self, port))
+	if second % int(Market.NEWS_EVERY) == 0:
+		var port := map.ports[trade_rng.randi_range(0, map.ports.size() - 1)]
+		var scarce := Market.GOODS.filter(func(g: String) -> bool: return not Market.makes(port, g))
+		var good: String = scarce[trade_rng.randi_range(0, scarce.size() - 1)]
+		port.glut[good] = minf(port.glut[good], 0.0) - Market.depth(good) * Market.SHORT
+		news = { port = port.number, good = good }
+		events.append({ type = "news", port = port.number, good = good })
+
 func _cleanup() -> void:
 	for s: ShipState in ships.values():
-		if s.ai and not s.alive and s.dead_time > 8.0:
+		if not s.ai:
+			continue
+		if not s.alive and s.dead_time > 8.0 or s.guest and s.alive and _forgotten(s):
 			ships.erase(s.id)
 			events.append({ type = "remove", ship = s.id })
-			_spawn_npc(s.faction)
+			if not s.guest:
+				_spawn_npc(s.faction)
+
+## No captain has a contract about this guest, or is near enough to see it vanish.
+func _forgotten(s: ShipState) -> bool:
+	for o: ShipState in ships.values():
+		if not o.ai and (o.contract.get("ship", 0) == s.id or o.pos.distance_to(s.pos) < 320.0):
+			return false
+	return true
 
 ## The port this ship may trade with right now, or an empty dictionary.
 func port_in_reach(s: ShipState) -> Dictionary:
 	var p := map.nearest_port(s.pos)
-	return p if s.alive and s.pos.distance_to(p.pos) < 34.0 else {}
+	return p if s.alive and s.pos.distance_to(p.pos) < PORT_REACH else {}
 
 func trade(s: ShipState, good: String, amount: int) -> bool:
 	var port := port_in_reach(s)
-	if port.is_empty() or not WorldMap.GOODS.has(good):
+	if port.is_empty() or not Market.GOODS.has(good):
 		return false
-	var price: int = port.prices[good]
-	var held: int = s.cargo.get(good, 0)
-	if amount > 0:
-		amount = mini(amount, mini(int(s.def.cargo) - s.cargo_used(), s.gold / price))
-	else:
-		amount = maxi(amount, -held)
-	if amount == 0:
-		return false
-	s.gold -= amount * price
-	s.cargo[good] = held + amount
-	if amount < 0:
-		s.xp += -amount / 4
-	return true
+	return Market.deal(port, s, good, amount) > 0
 
 func repair_cost(s: ShipState) -> int:
 	return ceili((float(s.def.hp) - s.hp) * 0.12 + (1.0 - s.sail_hp) * 40.0)
@@ -852,11 +894,14 @@ func buy_gear(s: ShipState, id: String) -> bool:
 	if port.is_empty() or not Gear.ITEMS.has(id) or have >= Gear.sold_at(port_number(port), id) or s.gold < gear_cost(s, id):
 		return false
 	s.gold -= gear_cost(s, id)
-	s.gear_owned[id] = have + 1
+	gain_gear(s, id, have + 1)
+	return true
+
+func gain_gear(s: ShipState, id: String, grade: int) -> void:
+	s.gear_owned[id] = grade
 	if not s.gear.has(Gear.ITEMS[id].place): # an empty place gets it at once
 		s.gear[Gear.ITEMS[id].place] = id
 	s.refit()
-	return true
 
 ## Fits an item the captain owns, or takes it off if it is fitted. Free, in port. Refused
 ## when the cargo would no longer fit.
@@ -903,6 +948,7 @@ func respawn(s: ShipState) -> void:
 	s.setup(s.def.id)
 	s.gold = int(s.gold * 0.85)
 	s.cargo.clear()
+	s.paid.clear()
 	s.pos = port.pos
 	s.prev_pos = s.pos
 	s.vel = Vector2.ZERO

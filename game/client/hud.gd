@@ -34,6 +34,8 @@ var _full: CheckButton
 var _admin: Control
 var _purse: Label
 var _tab := "Market" ## page of the port screen
+var _deal_note := "" ## what the last trade came to
+var _stale := 0.0 ## seconds since the port screen was filled
 var _drop: Button ## touch button of the bow anchor
 var _throws: Array[Button] = [] ## touch buttons of the barrel slots
 
@@ -93,6 +95,9 @@ func _process(delta: float) -> void:
 		_panel.visible = false
 	if port_open():
 		_panel.position = Vector2((size.x - _panel.size.x) * 0.5, maxf(0.0, (size.y - 700.0) * 0.5))
+		_stale += delta
+		if _stale > 2.0 and _tab in ["Market", "Contracts"] and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and not menu_open():
+			_fill_port() # prices and boards move on while you look
 	if _drop != null:
 		_drop.visible = game.player.def.anchor > 0.0
 	for i in _throws.size():
@@ -108,6 +113,7 @@ func _draw() -> void:
 	_ship_tags()
 	_captain_card(Vector2(22, 22))
 	_wind_rose(Vector2(size.x - 104, 112), 72.0)
+	_contract_card(Vector2(22, 208))
 	if not game.touch:
 		_minimap(Rect2(size.x - 242, size.y - 242, 220, 220))
 	_gunnery(Vector2(size.x * 0.5, size.y - 74))
@@ -152,6 +158,15 @@ func _captain_card(o: Vector2) -> void:
 	_text(o + Vector2(0, 126), "Captain, tier %d" % tier, 17, PAPER)
 	_text(o + Vector2(294, 126), "%d / %d XP" % [p.xp, to], 17, DIM, MEDIUM, 1.0)
 
+func _contract_card(o: Vector2) -> void:
+	var c: Dictionary = game.player.contract
+	if c.is_empty():
+		return
+	_card(Rect2(o, Vector2(330, 74)))
+	_text(o + Vector2(18, 30), Contracts.title(game.sim, c), 18, GOLD, BOLD)
+	var left := maxi(0, int(c.left))
+	_text(o + Vector2(18, 56), "%d m   ·   %d:%02d left" % [roundi(game.player.pos.distance_to(Contracts.goal(game.sim, c))), left / 60, left % 60], 17, PAPER if left > 45 else RED.lightened(0.25))
+
 ## Rotates with the camera, so "up" is always up-screen.
 func _wind_rose(c: Vector2, r: float) -> void:
 	var p: ShipState = game.player
@@ -176,6 +191,11 @@ func _wind_rose(c: Vector2, r: float) -> void:
 		var tail := tip - wd * r * (1.35 if k == 0.0 else 1.0)
 		draw_line(tail, tip, Color(0.62, 0.88, 0.95, 0.85), 3.0, true)
 		draw_colored_polygon(PackedVector2Array([tip + wd * 9.0, tip + wd.orthogonal() * 6.0, tip - wd.orthogonal() * 6.0]), Color(0.62, 0.88, 0.95))
+	# The way to the contract.
+	if not p.contract.is_empty():
+		var g: Vector2 = on_screen.call((Contracts.goal(game.sim, p.contract) - p.pos).angle())
+		var tip := c + g * (r + 8.0)
+		draw_colored_polygon(PackedVector2Array([tip + g * 9.0, tip + g.orthogonal() * 9.0 - g * 7.0, tip - g.orthogonal() * 9.0 - g * 7.0]), GREEN)
 	# Our hull.
 	var h: Vector2 = on_screen.call(p.heading)
 	var s := h.orthogonal()
@@ -251,6 +271,9 @@ func _minimap(r: Rect2) -> void:
 		if s == p or not s.alive or p.hostile_to(s) and not game.sim.can_see(p, s) or absf(d.x) > r.size.x * 0.5 - 4 or absf(d.y) > r.size.y * 0.5 - 4:
 			continue
 		draw_circle(c + d, 3.5, RED if p.hostile_to(s) else Color(0.70, 0.90, 0.75))
+	if not p.contract.is_empty():
+		var lim := r.size * 0.5 - Vector2(8, 8)
+		draw_arc(c + ((Contracts.goal(game.sim, p.contract) - p.pos) * k).clamp(-lim, lim), 7.0, 0, TAU, 20, GREEN, 2.5, true)
 	var h := p.forward()
 	draw_colored_polygon(PackedVector2Array([c + h * 10.0, c - h * 6.0 + h.orthogonal() * 5.5, c - h * 6.0 - h.orthogonal() * 5.5]), PAPER)
 	# Camera direction.
@@ -270,9 +293,11 @@ func _ship_tags() -> void:
 			continue
 		var c := cam.unproject_position(at)
 		var hostile: bool = game.player.hostile_to(s)
-		_text(c - Vector2(0, 6), "%s  T%d" % [s.def.name, s.def.tier], 16, RED.lightened(0.25) if hostile else PAPER, BOLD, 0.5)
+		_text(c - Vector2(0, 6), "%s  T%d" % [s.def.name if s.captain == "" else s.captain, s.def.tier], 16, RED.lightened(0.25) if hostile else PAPER, BOLD, 0.5)
 		if s.id == game.player.in_target:
 			_text(c - Vector2(0, 26), "TARGET   %d m" % roundi(s.pos.distance_to(game.player.pos)), 17, GOLD, BOLD, 0.5)
+		elif s.id == game.player.contract.get("ship", 0):
+			_text(c - Vector2(0, 26), { escort = "ESCORT", hunt = "WANTED", help = "NEEDS REPAIR" }[game.player.contract.kind], 17, GREEN, BOLD, 0.5)
 		_bar(Rect2(c - Vector2(34, 0), Vector2(68, 6)), s.hp / float(s.def.hp), RED if hostile else GREEN)
 	if _hit > 0.0:
 		var m := get_local_mouse_position()
@@ -399,9 +424,11 @@ func toggle_port() -> void:
 	elif not game.sim.port_in_reach(game.player).is_empty():
 		game.player.in_sail = 0
 		_panel.visible = true
+		_deal_note = ""
 		_fill_port()
 
 func _fill_port() -> void:
+	_stale = 0.0
 	for c in _body.get_children():
 		_body.remove_child(c)
 		c.queue_free()
@@ -422,12 +449,13 @@ func _fill_port() -> void:
 	var tabs := HBoxContainer.new()
 	tabs.add_theme_constant_override("separation", 8)
 	_body.add_child(tabs)
-	for t: String in ["Market", "Shipyard", "Skills", "Gear"]:
+	for t: String in ["Market", "Contracts", "Shipyard", "Skills", "Gear"]:
 		var b := _button(tabs, t, t != _tab, func() -> void: _tab = t)
 		b.custom_minimum_size.x = 130
 		b.add_theme_color_override("font_disabled_color", GOLD)
 	match _tab:
 		"Market": _fill_market(p, sim, port)
+		"Contracts": _fill_board(p, sim, port)
 		"Shipyard": _fill_yard(p, sim)
 		"Skills": _fill_skills(p, sim)
 		"Gear": _fill_gear(p, sim, port)
@@ -435,20 +463,64 @@ func _fill_port() -> void:
 
 func _fill_market(p: ShipState, sim: SimWorld, port: Dictionary) -> void:
 	var grid := GridContainer.new()
-	grid.columns = 7
+	grid.columns = 9
 	grid.add_theme_constant_override("h_separation", 12)
 	_body.add_child(grid)
-	for g: String in WorldMap.GOODS:
-		_label(grid, g, 21, PAPER, true)
-		var price: int = port.prices[g]
-		var ratio: float = float(price) / WorldMap.BASE_PRICE[g]
+	for g in Market.GOODS:
+		_label(grid, g, 21, PAPER)
+		var price := Market.price(port, g)
+		var ratio: float = price / float(Market.BASE_PRICE[g])
 		_label(grid, "%d g  %s" % [price, "cheap" if ratio < 0.88 else ("dear" if ratio > 1.15 else "fair")], 20, GREEN if ratio < 0.88 else (RED.lightened(0.25) if ratio > 1.15 else DIM))
-		_label(grid, "aboard: %d" % p.cargo.get(g, 0), 19, DIM)
+		var held := int(p.cargo.get(g, 0))
+		_label(grid, "aboard: %d" % held if held > 0 else "", 19, PAPER)
+		_label(grid, "paid %d each" % roundi(float(p.paid.get(g, 0.0)) / held) if held > 0 else "", 18, DIM)
+		var buyers: Array[String] = []
+		for o in sim.map.ports:
+			if Market.wants(o, g): buyers.append(o.name)
+		_label(grid, "wanted here" if Market.wants(port, g) else ("made here, " if Market.makes(port, g) else "") + "wanted at " + ", ".join(buyers), 17, DIM, true)
 		var room: bool = p.cargo_used() < int(p.def.cargo) and p.gold >= price
-		_button(grid, "Buy 5", room, func() -> void: sim.trade(p, g, 5))
-		_button(grid, "Buy max", room, func() -> void: sim.trade(p, g, 9999))
-		_button(grid, "Sell 5", p.cargo.get(g, 0) > 0, func() -> void: sim.trade(p, g, -5))
-		_button(grid, "Sell all", p.cargo.get(g, 0) > 0, func() -> void: sim.trade(p, g, -9999))
+		_button(grid, "Buy 5", room, _deal.bind(g, 5))
+		_button(grid, "Buy max", room, _deal.bind(g, 9999))
+		_button(grid, "Sell 5", held > 0, _deal.bind(g, -5))
+		_button(grid, "Sell all", held > 0, _deal.bind(g, -9999))
+	_label(_body, "Buying drives a price up and selling drives it down; it settles again over a few minutes. Storms make ports pay more.", 18, DIM)
+	if _deal_note != "":
+		_label(_body, _deal_note, 21, GOLD)
+	if not sim.news.is_empty():
+		_label(_body, "Latest news: %s ran short of %s." % [sim.map.ports[sim.news.port].name, (sim.news.good as String).to_lower()], 18, PAPER)
+
+func _deal(good: String, n: int) -> void:
+	var p: ShipState = game.player
+	var gold := p.gold
+	var held := int(p.cargo.get(good, 0))
+	var paid := float(p.paid.get(good, 0.0))
+	if game.sim.trade(p, good, n):
+		var moved := int(p.cargo.get(good, 0)) - held
+		if moved > 0:
+			_deal_note = ("Bought %d %s for %d g" % [moved, good, gold - p.gold])
+		else:
+			_deal_note = ("Sold %d %s for %d g   ·   profit %d g" % [-moved, good, p.gold - gold, p.gold - gold - roundi(paid - float(p.paid[good]))])
+
+func _fill_board(p: ShipState, sim: SimWorld, port: Dictionary) -> void:
+	if not p.contract.is_empty():
+		var line := HBoxContainer.new()
+		_body.add_child(line)
+		_label(line, "Yours: " + Contracts.title(sim, p.contract), 23, GREEN, true)
+		_button(line, "Call it off", true, func() -> void: Contracts.end(sim, p, false, "called off"))
+	for c: Dictionary in port.board:
+		var line := HBoxContainer.new()
+		line.add_theme_constant_override("separation", 20)
+		_body.add_child(line)
+		var words := VBoxContainer.new()
+		words.add_theme_constant_override("separation", -3)
+		words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		line.add_child(words)
+		_label(words, Contracts.title(sim, c), 23, PAPER)
+		_label(words, "%s   ·   %d m   ·   %d min" % [Contracts.about(c), roundi((port.pos as Vector2).distance_to(sim.map.ports[c.to].pos)), ceili(c.left / 60.0)], 18, DIM)
+		_label(line, "%d g   ·   %d XP" % [c.pay, c.xp], 21, GOLD)
+		var no := Contracts.refusal(p, c)
+		_button(line, "Take" if no == "" else no, no == "", func() -> void: Contracts.take(sim, p, c.id)).custom_minimum_size.x = 210
+	_label(_body, "One contract at a time. The board changes every minute or two.", 18, DIM)
 
 func _fill_skills(p: ShipState, sim: SimWorld) -> void:
 	var racks := GridContainer.new()

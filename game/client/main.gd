@@ -341,7 +341,19 @@ func _drain_events() -> void:
 					Fx.play("buff", _on_sea(sim.ships[e.ship].pos, 1.0), float(sim.ships[e.ship].def.length) * 0.35)
 			"loot":
 				Fx.play("loot", _on_sea(e.pos, 1.0), 1.5)
-				hud.toast("+%d gold" % e.gold)
+				hud.toast("+%d gold" % e.gold if e.good == "" else "+%d %s" % [e.n, e.good])
+			"news":
+				hud.toast("News: %s is short of %s and pays well" % [sim.map.ports[e.port].name, (e.good as String).to_lower()])
+			"ambush":
+				if e.ship == player.id: hud.toast("Pirates have been waiting for you!")
+			"contract":
+				if e.ship == player.id:
+					if e.done:
+						hud.toast("Contract done   +%d gold   +%d XP" % [e.gold, e.xp])
+						if e.prize != "": hud.toast("Taken from the pirate: %s" % e.prize)
+					else:
+						hud.toast("Contract lost: %s" % e.why)
+					_save_captain()
 			"sink":
 				if near:
 					Fx.play("sink", _on_sea(e.pos, 2.0), 3.0)
@@ -536,7 +548,7 @@ func _save_captain() -> void:
 		return
 	var f := FileAccess.open(SAVE, FileAccess.WRITE)
 	if f != null:
-		f.store_string(JSON.stringify({ ship = player.def.id, gold = player.gold, xp = player.xp, cargo = player.cargo, barrels = player.barrels, gear = player.gear, gear_owned = player.gear_owned, version = 1 }))
+		f.store_string(JSON.stringify({ ship = player.def.id, gold = player.gold, xp = player.xp, cargo = player.cargo, paid = player.paid, contract = Contracts.to_save(player), barrels = player.barrels, gear = player.gear, gear_owned = player.gear_owned, version = 1 }))
 
 ## Saves from before gear existed simply have none. Anything unknown is dropped.
 func _load_gear(d: Dictionary) -> void:
@@ -567,6 +579,10 @@ func _load_captain() -> void:
 			var kind := int(order[i])
 			if kind >= 0 and kind < SimWorld.BARRELS.size():
 				sim.carry(player, i, kind)
-		for g: String in WorldMap.GOODS:
+		player.contract = Contracts.from_save(sim, d.get("contract"))
+		var paid: Dictionary = d.paid if d.get("paid") is Dictionary else {}
+		for g in Market.GOODS:
 			var n := int((d.get("cargo", {}) as Dictionary).get(g, 0))
-			if n > 0: player.cargo[g] = n
+			if n > 0:
+				player.cargo[g] = n
+				player.paid[g] = float(paid.get(g, 0.0))

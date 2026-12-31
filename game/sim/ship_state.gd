@@ -62,12 +62,17 @@ var ground_cd := 0.0
 var gold := 0
 var xp := 0
 var cargo := {}
+var paid := {} ## good -> gold given for what is aboard; nothing for what was fished up
+var contract := {} ## see Contracts, empty for none
 var gear := {} ## place -> item fitted
 var gear_owned := {} ## item -> grade 1..3
 
 # AI
 var ai := false
 var ai_goal := Vector2.INF
+var errand := -1 ## number of the port a merchant is bound for
+var guest := false ## here for a contract only, not replaced when it goes
+var stricken := false ## a wreck waiting for help: lies still, mends only by repair barrels
 var ai_target := 0
 var ai_think := 0.0
 var ai_side := 1.0
@@ -131,7 +136,7 @@ func loaded(side: float) -> int:
 	return n
 
 func cargo_used() -> int:
-	var n := 0
+	var n := int(contract.get("load", 0))
 	for k: String in cargo:
 		n += int(cargo[k])
 	return n

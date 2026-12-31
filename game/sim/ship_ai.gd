@@ -11,6 +11,10 @@ static func think(s: ShipState, w: SimWorld, dt: float) -> void:
 	s.in_ability = false
 	s.in_barrel = -1
 	s.in_throw = Vector2.INF
+	if s.stricken:
+		s.in_sail = 0
+		s.in_rudder = 0.0
+		return
 	s.ai_think -= dt
 	var decide := s.ai_think <= 0.0
 	if decide:
@@ -47,7 +51,7 @@ static func think(s: ShipState, w: SimWorld, dt: float) -> void:
 		if s.ai_goal == Vector2.INF or s.pos.distance_to(s.ai_goal) < 55.0:
 			s.ai_goal = _next_goal(s, w)
 		want = (s.ai_goal - s.pos).normalized()
-		s.in_sail = 2
+		s.in_sail = 3 if s.guest and s.faction == ShipState.Faction.MERCHANT else 2 # an escort should not drag on
 	if s.faction == ShipState.Faction.PIRATE and seen and (s.dash > 0.0 or s.ai_ram > 0.0):
 		want = _ram(s, target, w, dt)
 	else:
@@ -62,7 +66,7 @@ static func _pick_target(s: ShipState, w: SimWorld) -> void:
 	if old == null or not old.alive or w.in_safe_water(old) or w.can_see(s, old):
 		s.ai_target = 0 # otherwise it is hidden, and remembered
 	for o: ShipState in w.ships.values():
-		if o.alive and s.hostile_to(o) and not w.in_safe_water(o):
+		if o.alive and not o.stricken and s.hostile_to(o) and not w.in_safe_water(o):
 			var d := s.pos.distance_to(o.pos)
 			if d < best and w.can_see(s, o):
 				best = d
@@ -137,7 +141,11 @@ static func _shoot(s: ShipState, t: ShipState) -> void:
 
 static func _next_goal(s: ShipState, w: SimWorld) -> Vector2:
 	if s.faction == ShipState.Faction.MERCHANT:
-		return w.map.ports[w.rng.randi_range(0, w.map.ports.size() - 1)].pos
+		if s.errand < 0: # at sea already: comes from somewhere
+			Market.turn_round(s, w, w.trade_rng.randi_range(0, w.map.ports.size() - 1), true)
+		elif s.pos.distance_to(w.map.ports[s.errand].pos) < 60.0:
+			Market.turn_round(s, w, s.errand)
+		return w.map.ports[s.errand].pos
 	for i in 20:
 		var p := s.pos + Vector2.from_angle(w.rng.randf() * TAU) * w.rng.randf_range(120, 320)
 		if absf(p.x) < 700.0 and absf(p.y) < 700.0 and w.map.height_at(p) < -6.0:

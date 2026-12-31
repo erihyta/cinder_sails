@@ -1,6 +1,7 @@
 extends SceneTree
 ## Headless checks of the game rules.
 ## godot --headless --path game --script res://tests/test_sim.gd
+## With "-- trade" only trade and contracts, with "-- fight" everything else, so both can run at once.
 
 var fails := 0
 
@@ -16,7 +17,143 @@ func run(w: SimWorld, seconds: float) -> void:
 func open_water(w: SimWorld) -> Vector2:
 	return Vector2.ZERO if w.map.height_at(Vector2.ZERO) < -8.0 else Vector2(0, 60)
 
+func _trade_tests() -> void:
+	var w := SimWorld.new()
+	for g in Market.GOODS:
+		var made := 0; var wanted := 0
+		for port in w.map.ports:
+			made += int(Market.makes(port, g)); wanted += int(Market.wants(port, g))
+			if Market.makes(port, g) and Market.wants(port, g): made = -99
+		if made < 1 or wanted < 1: check(false, "%s is made and wanted somewhere" % g)
+	# A trader with a full purse who always sails the best round trip he can see.
+	var s := w.add_ship("resolve", ShipState.Faction.PLAYER, w.map.ports[0].pos, 0.0, false)
+	var first := 0
+	var routes := {}
+	var gains: Array[int] = []
+	for trip in 10:
+		var best := 0
+		var pick := []
+		for a in w.map.ports:
+			for b in w.map.ports:
+				for g in Market.GOODS:
+					if a == b: continue
+					var t := ShipState.new(); t.setup("resolve"); t.gold = 100000
+					var glut := [a.glut[g], b.glut[g]]
+					var n := Market.deal(a, t, g, 32)
+					Market.deal(b, t, g, -n)
+					a.glut[g] = glut[0]; b.glut[g] = glut[1]
+					if t.gold - 100000 > best: best = t.gold - 100000; pick = [a, b, g]
+		s.gold = 100000
+		var n := Market.deal(pick[0], s, pick[2], 32)
+		Market.deal(pick[1], s, pick[2], -n)
+		gains.append(s.gold - 100000)
+		if trip == 0: first = s.gold - 100000
+		var key := "%s %s-%s" % [pick[2], pick[0].name, pick[1].name]
+		routes[key] = int(routes.get(key, 0)) + 1
+		for port in w.map.ports: Market.fade(port, 70.0, 0.0)
+	print("trade: gains ", gains, "  routes ", routes)
+	check(routes.size() >= 4 and routes.values().max() <= 4, "no route stays best")
+	check(s.xp > 0, "a real profit teaches")
+	# Merchants of the computer move goods, and prices stay sane.
+	w = SimWorld.new(); w.populate()
+	var landed := 0; var before := {}
+	for i in 9000:
+		w.step(); w.events.clear()
+		if i % 30 == 0:
+			for o: ShipState in w.ships.values():
+				landed += int(before.get(o.id, -1) >= 0 and before[o.id] != o.errand); before[o.id] = o.errand
+	var low := 9.0; var high := 0.0; var gap := 0.0
+	for g in Market.GOODS:
+		var least := 9.0; var most := 0.0
+		for port in w.map.ports:
+			var r := Market.price(port, g) / float(Market.BASE_PRICE[g])
+			least = minf(least, r); most = maxf(most, r)
+		low = minf(low, least); high = maxf(high, most); gap += (most - least) / Market.GOODS.size()
+	print("trade: after 5 min prices %.2f to %.2f of usual, mean gap %.2f, landings seen %d" % [low, high, gap, landed])
+	check(low > 0.45 and high < 2.3 and gap > 0.3, "merchants leave something to earn")
+
+func _contract_tests() -> void:
+	var w := SimWorld.new()
+	var home := w.map.ports[0]
+	check(w.map.ports.all(func(p: Dictionary) -> bool: return p.board.size() == 3), "three contracts on every board")
+	for i in 40: home.board.pop_front(); home.board.append(Contracts._make(w, home))
+	var s := w.add_ship("resolve", ShipState.Faction.PLAYER, home.pos, 0.0, false)
+	var give := func(w: SimWorld, home: Dictionary, s: ShipState, kind: String) -> Dictionary:
+		s.pos = home.pos; s.vel = Vector2.ZERO; s.speed = 0.0; s.alive = true; s.hp = s.def.hp; s.gold = 0; s.xp = 0
+		for i in 200:
+			home.board.clear()
+			var c := Contracts._make(w, home)
+			if c.kind == kind and int(c.get("load", 0)) <= 20:
+				home.board.append(c)
+				w.events.clear()
+				if not Contracts.take(w, s, c.id): return {}
+				return c
+		return {}
+	var c: Dictionary = give.call(w, home, s, "deliver")
+	check(s.cargo_used() == c.load and home.board.is_empty() and Contracts.refusal(s, c) != "", "a delivery is loaded, one contract at a time")
+	var back := Contracts.from_save(w, JSON.parse_string(JSON.stringify(Contracts.to_save(s))))
+	check(back.to == c.to and back.load == c.load and back.pay == c.pay and Contracts.from_save(w, { kind = "deliver" }).is_empty(), "a delivery survives saving")
+	s.pos = w.map.ports[c.to].pos; w.step()
+	check(s.gold == c.pay and s.contract.is_empty() and s.cargo_used() == 0, "a delivery pays on arrival")
+	c = give.call(w, home, s, "deliver"); c.left = 0.01; w.step()
+	check(s.gold == 0 and s.contract.is_empty(), "too late pays nothing")
+	c = give.call(w, home, s, "hunt")
+	var o: ShipState = w.ships[c.ship]
+	check(o.captain == c.name and o.gear.values().has(c.gear) and w.map.height_at(o.pos) < -6.0, "a named pirate sails with its gear")
+	o.last_hit_by = s.id; w._sink(o); w.step()
+	check(s.gold >= c.pay and s.gear_owned.get(c.gear, 0) == c.grade, "sinking it pays and gives the gear")
+	check(give.call(w, home, s, "help").is_empty(), "helping needs a repair barrel")
+	w.carry(s, 0, SimWorld.Barrel.REPAIR)
+	c = give.call(w, home, s, "help"); o = w.ships[c.ship]
+	var hull := o.hp
+	s.in_guns_free = true
+	run(w, 12.0)
+	check(is_equal_approx(o.hp, hull), "a stricken ship waits and does not mend itself")
+	s.pos = o.pos + Vector2(0, 25).rotated(o.heading)
+	var t := 0.0
+	while not s.contract.is_empty() and t < 60.0:
+		s.hp = s.def.hp; s.pos = o.pos + Vector2(0, 25).rotated(o.heading); s.vel = Vector2.ZERO; s.speed = 0.0
+		s.in_barrel = SimWorld.Barrel.REPAIR; s.in_throw = Vector2.INF # a tap
+		w.step(); t += SimWorld.TICK
+	print("  help: hull %.0f of %.0f, pirates near %d, contract %s" % [o.hp, o.def.hp, w.ships.size() - 2, s.contract])
+	check(s.gold == c.pay and not o.stricken and c.has("sprung"), "two repair barrels save it (%.0f s), with a pirate about" % t)
+	s.in_barrel = -1
+	# Escorts: sail beside it. The hull is held up, this is about the way, not the fight.
+	var arrived := 0
+	var slowest := 0.0
+	for i in 5:
+		w = SimWorld.new(i + 1); home = w.map.ports[i]
+		s = w.add_ship("resolve", ShipState.Faction.PLAYER, home.pos, 0.0, false)
+		c = give.call(w, home, s, "escort"); o = w.ships[c.ship]
+		t = 0.0
+		while not s.contract.is_empty() and t < 600.0:
+			o.hp = o.def.hp; s.hp = s.def.hp; s.pos = o.pos + Vector2(0, 40)
+			w.step(); w.events.clear(); t += SimWorld.TICK
+		arrived += int(s.gold == c.pay); slowest = maxf(slowest, t)
+	check(arrived == 5, "%d of 5 escorts arrive, the slowest after %.0f s" % [arrived, slowest])
+	s.pos = Vector2(0, 0); w.step()
+	for x: ShipState in w.ships.values():
+		if x.guest: x.pos = Vector2(600, 600)
+	w.step()
+	check(not w.ships.values().any(func(x: ShipState) -> bool: return x.guest), "guests leave when nobody is looking")
+	# A merchant's goods float.
+	o = w.add_ship("marigold", ShipState.Faction.MERCHANT, open_water(w), 0.0, true)
+	o.cargo = { Rum = 16 }; w._sink(o)
+	for x in w.crates: x.pos = s.pos
+	w.step()
+	check(int(s.cargo.get("Rum", 0)) == 8 and s.gold > 0, "a sunk merchant leaves goods to fish up")
+
 func _init() -> void:
+	var part := OS.get_cmdline_user_args()
+	if not "fight" in part:
+		_trade_tests()
+		_contract_tests()
+	if not "trade" in part:
+		_fight_tests()
+	print("%d failed" % fails)
+	quit(1 if fails else 0)
+
+func _fight_tests() -> void:
 	# Server cost. First of all: Windows slows a windowless process down after about ten seconds.
 	var w := SimWorld.new()
 	w.map.heights.fill(-10.0)
@@ -471,7 +608,7 @@ func _init() -> void:
 	# Port services.
 	s.pos = w.map.ports[0].pos; s.vel = Vector2.ZERO; s.gold = 1000; s.xp = 0
 	check(w.trade(s, "Sugar", 5) and s.cargo["Sugar"] == 5, "buy goods")
-	check(w.trade(s, "Sugar", -5) and s.gold == 1000, "sell goods")
+	check(w.trade(s, "Sugar", -5) and s.gold == 1000 and s.xp == 0, "sell goods: undoing a trade earns nothing")
 	check(not w.buy_ship(s, "resolve"), "tier 2 locked without XP")
 	s.xp = 200
 	check(not w.buy_ship(s, "ironwood") and w.buy_ship(s, "resolve") and s.gold == 100, "buy a ship; planned ships are refused")
@@ -497,5 +634,3 @@ func _init() -> void:
 	for o: ShipState in w.ships.values():
 		bad = bad or not o.pos.is_finite() or absf(o.pos.x) > 800.0 or absf(o.pos.y) > 800.0
 	check(not bad and w.ships.size() >= 15, "5 min soak: %d ships, %d shots, %d barrels, %d rams, %d groundings" % [w.ships.size(), fights, thrown, rams, aground])
-	print("%d failed" % fails)
-	quit(1 if fails else 0)

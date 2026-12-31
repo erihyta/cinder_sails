@@ -8,13 +8,11 @@ const SIZE := 1600.0
 const CELL := 4.0
 const N := 401 ## samples per side
 const SEA_FLOOR := -12.0
-const GOODS := ["Sugar", "Timber", "Spice"]
-const BASE_PRICE := { "Sugar": 20, "Timber": 34, "Spice": 62 }
 
 var seed_value := 7
 var heights := PackedFloat32Array()
 var islands: Array[Dictionary] = [] ## {pos, radius, height}
-var ports: Array[Dictionary] = [] ## {name, pos (dock, on water), land, dir, prices}
+var ports: Array[Dictionary] = [] ## {name, pos (dock, on water), land, dir, board (contracts)} and what Market.open adds
 
 func _init(p_seed := 7) -> void:
 	seed_value = p_seed
@@ -75,8 +73,6 @@ func _raise(isl: Dictionary) -> void:
 
 func _place_ports() -> void:
 	var names := ["Port Amity", "Saltmarsh", "Copperhook", "Fort Reverie", "Highwater", "Gull's Rest"]
-	var rng := RandomNumberGenerator.new()
-	rng.seed = seed_value + 99
 	for i in names.size():
 		var isl := islands[i]
 		# Dock on the shore that faces the middle of the map.
@@ -84,10 +80,8 @@ func _place_ports() -> void:
 		var p: Vector2 = isl.pos
 		while height_at(p) > 0.3 or height_at(p + dir * 14.0) > -1.0:
 			p += dir * 2.0
-		var prices := {}
-		for g: String in GOODS:
-			prices[g] = int(BASE_PRICE[g] * rng.randf_range(0.65, 1.4))
-		ports.append({ name = names[i], land = p, pos = p + dir * 26.0, dir = dir, prices = prices })
+		ports.append({ name = names[i], land = p, pos = p + dir * 26.0, dir = dir, board = [] })
+		Market.open(ports[i], i)
 
 func _to_grid(p: Vector2) -> Vector2:
 	return (p + Vector2(SIZE, SIZE) / 2.0) / CELL
