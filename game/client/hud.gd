@@ -36,6 +36,7 @@ var _purse: Label
 var _tab := "Market" ## page of the port screen
 var _deal_note := "" ## what the last trade came to
 var _stale := 0.0 ## seconds since the port screen was filled
+var _dive: Button
 var _drop: Button ## touch button of the bow anchor
 var _throws: Array[Button] = [] ## touch buttons of the barrel slots
 
@@ -50,6 +51,15 @@ func setup(g: Node3D) -> void:
 	_prompt.focus_mode = Control.FOCUS_NONE
 	add_child(_prompt)
 	_prompt.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 206)
+	_dive = Button.new()
+	_dive.visible = false
+	_dive.text = "Dive"
+	_dive.focus_mode = Control.FOCUS_NONE
+	_dive.custom_minimum_size.x = 260
+	_dive.button_down.connect(func() -> void: game.dive = true)
+	_dive.button_up.connect(func() -> void: game.dive = false)
+	add_child(_dive)
+	_dive.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 206)
 	_panel = PanelContainer.new()
 	_panel.visible = false
 	_panel.custom_minimum_size = Vector2(1400, 0) # as wide as the widest page, so the tabs stay put
@@ -91,6 +101,13 @@ func _process(delta: float) -> void:
 	_toasts = _toasts.filter(func(t: Dictionary) -> bool: return t.age < 5.0)
 	var port: Dictionary = game.sim.port_in_reach(game.player)
 	_prompt.visible = not port.is_empty() and not panel_open()
+	var site := Salvage.site(game.sim, game.player) if port.is_empty() and game.player.alive else {}
+	_dive.visible = not site.is_empty() and not panel_open()
+	if _dive.visible:
+		var what: String = "the treasure" if site.has("chest") else "the " + site.wreck.name
+		_dive.text = "Diving   %d%%" % int(game.player.dive * 100.0) if game.player.dive > 0.0 else ("Dive for %s  [hold F]" % what if game.player.vel.length() < Salvage.STILL else "Stop to dive for %s" % what)
+	else:
+		game.dive = false
 	if port_open() and port.is_empty():
 		_panel.visible = false
 	if port_open():
@@ -114,6 +131,7 @@ func _draw() -> void:
 	_captain_card(Vector2(22, 22))
 	_wind_rose(Vector2(size.x - 104, 112), 72.0)
 	_contract_card(Vector2(22, 208))
+	_sketch(Vector2(22, 208 if game.player.contract.is_empty() else 292))
 	if not game.touch:
 		_minimap(Rect2(size.x - 242, size.y - 242, 220, 220))
 	_gunnery(Vector2(size.x * 0.5, size.y - 74))
@@ -157,6 +175,22 @@ func _captain_card(o: Vector2) -> void:
 	_bar(Rect2(o + Vector2(0, 98), Vector2(294, 8)), 1.0 if to == from else float(p.xp - from) / (to - from), Color(0.42, 0.68, 0.90))
 	_text(o + Vector2(0, 126), "Captain, tier %d" % tier, 17, PAPER)
 	_text(o + Vector2(294, 126), "%d / %d XP" % [p.xp, to], 17, DIM, MEDIUM, 1.0)
+
+## A piece of coast without a name. The treasure is at the cross.
+func _sketch(o: Vector2) -> void:
+	var chart: Dictionary = game.player.chart
+	if chart.is_empty():
+		return
+	_card(Rect2(o, Vector2(182, 196)))
+	var r := Rect2(o + Vector2(12, 12), Vector2(158, 146))
+	var span := Vector2(210, 210.0 * r.size.y / r.size.x)
+	var full := Vector2(WorldMap.SIZE, WorldMap.SIZE)
+	draw_rect(r, Color(0.80, 0.70, 0.50))
+	draw_texture_rect_region(_map_tex, r, Rect2((chart.pos + full * 0.5 - span * 0.5) / full * WorldMap.N, span / full * WorldMap.N), Color(1.0, 0.86, 0.62, 0.72))
+	var c := r.get_center()
+	for d: Vector2 in [Vector2(7, 7), Vector2(7, -7)]:
+		draw_line(c - d, c + d, Color(0.75, 0.10, 0.06), 4.0, true)
+	_text(o + Vector2(91, 182), "near " + game.sim.map.ports[chart.near].name, 17, GOLD, BOLD, 0.5)
 
 func _contract_card(o: Vector2) -> void:
 	var c: Dictionary = game.player.contract
@@ -216,6 +250,7 @@ func _gunnery(c: Vector2) -> void:
 	_text(c + Vector2(0, -54), "Guns free  [Q]" if p.in_guns_free else "Holding fire  [Q]", 17, PAPER if p.in_guns_free else RED.lightened(0.25), BOLD, 0.5)
 	if p.def.anchor > 0.0:
 		_text(c + Vector2(-194, -54), "Bow anchor  [Space]", 17, GREEN if p.anchored else GOLD, BOLD, 0.5)
+	_text(c + Vector2(194, -54), "Black flag  [B]" if p.black else "True colours  [B]", 17, RED.lightened(0.25) if p.black else PAPER, BOLD, 0.5)
 	var carried := p.carried()
 	for i in carried.size():
 		var b: Dictionary = SimWorld.BARRELS[carried[i]]
@@ -266,6 +301,10 @@ func _minimap(r: Rect2) -> void:
 		var lim := r.size * 0.5 - Vector2(8, 8)
 		var off := absf(d.x) > lim.x or absf(d.y) > lim.y
 		draw_circle(c + d.clamp(-lim, lim), 3.0 if off else 5.0, Color(GOLD, 0.6 if off else 1.0))
+	for f: Dictionary in game.sim.bottles + game.sim.wrecks:
+		var d: Vector2 = (f.pos - p.pos) * k
+		if absf(d.x) < r.size.x * 0.5 - 4 and absf(d.y) < r.size.y * 0.5 - 4:
+			draw_rect(Rect2(c + d - Vector2(2.5, 2.5), Vector2(5, 5)), Color(0.35, 0.95, 0.85) if not f.has("left") else Color(0.80, 0.62, 0.40))
 	for s: ShipState in game.sim.ships.values():
 		var d := (s.pos - p.pos) * k
 		if s == p or not s.alive or p.hostile_to(s) and not game.sim.can_see(p, s) or absf(d.x) > r.size.x * 0.5 - 4 or absf(d.y) > r.size.y * 0.5 - 4:
@@ -297,7 +336,7 @@ func _ship_tags() -> void:
 		if s.id == game.player.in_target:
 			_text(c - Vector2(0, 26), "TARGET   %d m" % roundi(s.pos.distance_to(game.player.pos)), 17, GOLD, BOLD, 0.5)
 		elif s.id == game.player.contract.get("ship", 0):
-			_text(c - Vector2(0, 26), { escort = "ESCORT", hunt = "WANTED", help = "NEEDS REPAIR" }[game.player.contract.kind], 17, GREEN, BOLD, 0.5)
+			_text(c - Vector2(0, 26), { escort = "ESCORT", hunt = "WANTED", help = "NEEDS REPAIR", raid = "PRIZE" }[game.player.contract.kind], 17, GREEN, BOLD, 0.5)
 		_bar(Rect2(c - Vector2(34, 0), Vector2(68, 6)), s.hp / float(s.def.hp), RED if hostile else GREEN)
 	if _hit > 0.0:
 		var m := get_local_mouse_position()
@@ -453,10 +492,18 @@ func _fill_port() -> void:
 		var b := _button(tabs, t, t != _tab, func() -> void: _tab = t)
 		b.custom_minimum_size.x = 130
 		b.add_theme_color_override("font_disabled_color", GOLD)
+	var side := Towns.side(port)
+	var next := float(Towns.GROWTH[port.level]) if port.level < Towns.GROWTH.size() else 0.0
+	_label(_body, "%s town, level %d%s   ·   your standing: League %+d, Free Captains %+d" % [Towns.SIDE_NAMES[side], port.level, "  (%d of %d to the next)" % [port.growth, next] if next > 0.0 else "", roundi(p.standing[0]), roundi(p.standing[1])], 18, PAPER)
+	if Towns.refuses(p, port) and _tab in ["Market", "Contracts", "Shipyard"]:
+		_label(_body, "The League does not deal with outlaws. Pay for the harm done, or trade with the Free Captains.", 21, RED.lightened(0.25))
+		_button(_body, "Pay the fine  %d g" % Towns.fine(p), p.gold >= Towns.fine(p), func() -> void: sim.pay_fine(p)).size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		_panel.reset_size()
+		return
 	match _tab:
 		"Market": _fill_market(p, sim, port)
 		"Contracts": _fill_board(p, sim, port)
-		"Shipyard": _fill_yard(p, sim)
+		"Shipyard": _fill_yard(p, sim, port)
 		"Skills": _fill_skills(p, sim)
 		"Gear": _fill_gear(p, sim, port)
 	_panel.reset_size()
@@ -539,7 +586,7 @@ func _fill_skills(p: ShipState, sim: SimWorld) -> void:
 	for kind in SimWorld.BARRELS.size():
 		_label(_body, "%s   %s" % [skill_name(kind), BARREL_ABOUT[kind]], 18, PAPER if p.carries(kind) else DIM)
 
-func _fill_yard(p: ShipState, sim: SimWorld) -> void:
+func _fill_yard(p: ShipState, sim: SimWorld, port: Dictionary) -> void:
 	var ships := GridContainer.new()
 	ships.columns = 4
 	ships.add_theme_constant_override("h_separation", 16)
@@ -552,19 +599,24 @@ func _fill_yard(p: ShipState, sim: SimWorld) -> void:
 			_button(ships, "Yours", false, Callable())
 		elif p.xp < int(d.xp):
 			_button(ships, "%d XP needed" % d.xp, false, Callable())
+		elif port.level < Towns.level_for_tier(d.tier):
+			_button(ships, "Town level %d" % Towns.level_for_tier(d.tier), false, Callable())
 		else:
-			_button(ships, "%d g" % d.cost if int(d.cost) > 0 else "Take", p.gold >= int(d.cost) and p.cargo_used() <= int(d.cargo), func() -> void: sim.buy_ship(p, d.id))
+			var cost := sim.ship_cost(p, d)
+			_button(ships, "%d g" % cost if cost > 0 else "Take", p.gold >= cost and p.cargo_used() <= int(d.cargo), func() -> void: sim.buy_ship(p, d.id))
 
 ## Six places in two columns. Every row: what it is, what it does, and what can be done here.
 func _fill_gear(p: ShipState, sim: SimWorld, port: Dictionary) -> void:
-	var here := sim.port_number(port)
-	var trades: Array = Gear.TRADES[here % Gear.TRADES.size()]
-	_label(_body, "%s sells every grade of: %s. Gear is yours for good and fits any ship; changing it is free." % [port.name, ", ".join(trades).to_lower()], 18, DIM)
+	var trades: Array = Gear.TRADES[port.number % Gear.TRADES.size()]
+	_label(_body, "%s is known for: %s.  %s  Gear is yours for good and fits any ship." % [port.name, ", ".join(trades).to_lower(), ["Level 2 brings Master grade and, at Fort Reverie, charms.", "Level 3 brings Fine grade of everything and lower prices.", "It sells the best there is."][port.level - 1]], 18, DIM)
 	var columns := GridContainer.new()
 	columns.columns = 2
 	columns.add_theme_constant_override("h_separation", 34)
 	columns.add_theme_constant_override("v_separation", 8)
 	_body.add_child(columns)
+	if Towns.refuses(p, port):
+		_label(_body, "The League sells no gear to outlaws. Pay your fine on the Market page.", 18, RED.lightened(0.25))
+		_body.move_child(_body.get_child(-1), columns.get_index())
 	for place in Gear.PLACES:
 		var card := VBoxContainer.new()
 		card.add_theme_constant_override("separation", 3)
@@ -573,9 +625,9 @@ func _fill_gear(p: ShipState, sim: SimWorld, port: Dictionary) -> void:
 		_label(card, place, 23, GOLD)
 		for id: String in Gear.ITEMS:
 			if Gear.ITEMS[id].place == place:
-				_gear_row(card, p, sim, here, id)
+				_gear_row(card, p, sim, port, id)
 
-func _gear_row(card: Control, p: ShipState, sim: SimWorld, here: int, id: String) -> void:
+func _gear_row(card: Control, p: ShipState, sim: SimWorld, port: Dictionary, id: String) -> void:
 	var have := int(p.gear_owned.get(id, 0))
 	var on: bool = p.gear.get(Gear.ITEMS[id].place, "") == id
 	var line := HBoxContainer.new()
@@ -590,17 +642,22 @@ func _gear_row(card: Control, p: ShipState, sim: SimWorld, here: int, id: String
 	_label(words, Gear.about(id, have), 15, DIM)
 	if have < Gear.top_grade(id):
 		var cost := sim.gear_cost(p, id)
-		if have < Gear.sold_at(here, id):
+		if have < Gear.sold_at(port.number, id, port.level) and not Towns.refuses(p, port):
 			var b := _button(line, "%s  %d g" % ["Buy" if have == 0 else Gear.GRADES[have], cost], p.gold >= cost, func() -> void: sim.buy_gear(p, id))
 			b.tooltip_text = "%s: %s" % [Gear.title(id, have + 1), Gear.about(id, have + 1)]
 		else:
-			for i in sim.map.ports.size():
-				if Gear.sold_at(i, id) > have:
-					_label(line, "%s at %s" % ["sold" if have == 0 else "better", sim.map.ports[i].name], 16, Color(DIM, 0.7))
-					break
+			_label(line, _where(sim, id, have) if not Towns.refuses(p, port) else "", 16, Color(DIM, 0.7))
 	if have > 0:
 		_button(line, "Take off" if on else "Fit", true, func() -> void:
 			if not sim.fit_gear(p, id): toast("Too much cargo aboard for that"))
+
+## The first port that sells a better one now, or could if it grew.
+func _where(sim: SimWorld, id: String, have: int) -> String:
+	for grown: bool in [false, true]:
+		for o in sim.map.ports:
+			if Gear.sold_at(o.number, id, 3 if grown else int(o.level)) > have:
+				return "%s if it grows" % o.name if grown else "%s at %s" % ["sold" if have == 0 else "better", o.name]
+	return ""
 
 func _label(to: Control, text: String, px: int, col: Color, grow := false) -> void:
 	var l := Label.new()
@@ -674,4 +731,5 @@ func _touch_controls() -> void:
 	for i in 3:
 		_throws.append(add.call("", Vector2(-384, -124 - i * 104), br, func() -> void: game.throw_slot(i)))
 	_drop = add.call("Anchor", Vector2(-260, -332), br, func() -> void: game.anchor = true, func() -> void: game.anchor = false)
+	add.call("Flag", Vector2(-136, -332), br, func() -> void: game.toggle_flag())
 	add.call("Menu", Vector2(-260, -228), br, toggle_menu)

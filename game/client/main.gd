@@ -16,6 +16,9 @@ var touch := DisplayServer.is_touchscreen_available()
 var steer := 0.0 ## from the touch controls
 var ability := false
 var anchor := false
+var dive := false
+var _finds: Array[MultiMeshInstance3D] = [] ## bottles, wrecks
+var _glint := 0.0
 var cursor := Vector2.INF ## the mouse on the sea; INF on touchscreens
 var aiming_mortar := false
 var aiming_barrel := -1 ## index into SimWorld.BARRELS while the key of its slot is held
@@ -50,7 +53,7 @@ func _enter_tree() -> void:
 	_bind("sail_up", [KEY_W]); _bind("sail_down", [KEY_S])
 	_bind("left", [KEY_A]); _bind("right", [KEY_D])
 	_bind("range", [KEY_E]); _bind("hold_fire", [KEY_Q])
-	_bind("barrel0", [KEY_1]); _bind("barrel1", [KEY_2]); _bind("barrel2", [KEY_3]); _bind("anchor", [KEY_SPACE]); _bind("ability", [KEY_SHIFT]); _bind("ammo", [KEY_R]); _bind("port", [KEY_F]); _bind("menu", [KEY_ESCAPE]); _bind("admin", [KEY_F1])
+	_bind("barrel0", [KEY_1]); _bind("barrel1", [KEY_2]); _bind("barrel2", [KEY_3]); _bind("anchor", [KEY_SPACE]); _bind("ability", [KEY_SHIFT]); _bind("ammo", [KEY_R]); _bind("port", [KEY_F]); _bind("menu", [KEY_ESCAPE]); _bind("admin", [KEY_F1]); _bind("flag", [KEY_B])
 	_bind("cam_left", [KEY_LEFT, KEY_Z]); _bind("cam_right", [KEY_RIGHT, KEY_C])
 
 func _bind(action: String, keys: Array) -> void:
@@ -83,6 +86,7 @@ func _ready() -> void:
 	_crates = _swarm(_crate_mesh(), 96)
 	_barrels = _swarm(_barrel_mesh(), 64, false, true)
 	_ripples = _swarm(_ripple_mesh(), 64, true)
+	_finds = [_swarm(_bottle_mesh(), 16), _swarm(_wreck_mesh(), 32)]
 	_target_marker()
 	var home := sim.map.ports[0]
 	player = sim.add_ship("wayfarer", ShipState.Faction.PLAYER, home.pos + (home.dir as Vector2) * 22.0, (home.dir as Vector2).angle(), false)
@@ -127,7 +131,7 @@ func _process(delta: float) -> void:
 	if not player.alive and player.dead_time > 5.0:
 		sim.respawn(player)
 		rig.jump()
-		hud.toast("Towed back to port. 15% of your gold and all cargo lost.")
+		hud.toast("Towed back to port. Your cargo and 15% of your gold lie in the wreck for five minutes.")
 	_saved += delta
 	if _saved > 15.0:
 		_save_captain()
@@ -138,6 +142,7 @@ func _read_input(delta: float) -> void:
 	player.in_reverse = Input.is_action_pressed("sail_down") and player.in_sail == 0 and not busy
 	player.in_ability = false
 	player.in_anchor = (Input.is_action_pressed("anchor") or anchor) and not busy
+	player.in_dive = (Input.is_action_pressed("port") or dive) and not busy
 	player.in_barrel = -1
 	player.in_aim = Vector2.INF
 	aiming_mortar = false
@@ -151,6 +156,7 @@ func _read_input(delta: float) -> void:
 	if Input.is_action_just_pressed("sail_up"): change_sail(1)
 	if Input.is_action_just_pressed("sail_down"): change_sail(-1)
 	if Input.is_action_just_pressed("ammo"): toggle_ammo()
+	if Input.is_action_just_pressed("flag"): toggle_flag()
 	cursor = Vector2.INF if touch else rig.sea_point(get_viewport().get_mouse_position())
 	if Input.is_action_just_pressed("hold_fire"): toggle_guns()
 
@@ -205,6 +211,12 @@ func change_sail(by: int) -> void:
 func toggle_guns() -> void:
 	player.in_guns_free = not player.in_guns_free
 	hud.toast("Guns firing freely" if player.in_guns_free else "Holding fire")
+
+func toggle_flag() -> void:
+	if player.since_hit < SimWorld.FLAG_CALM:
+		hud.toast("Not in the middle of a fight")
+	else:
+		player.in_black = not player.black
 
 func toggle_ammo() -> void:
 	player.in_ammo = ShipState.Ammo.CHAIN if player.in_ammo == ShipState.Ammo.ROUND else ShipState.Ammo.ROUND
@@ -268,6 +280,27 @@ func _drain_events() -> void:
 				views.erase(e.ship)
 			"refit":
 				views[e.ship].rebuild()
+			"flag":
+				views[e.ship].rebuild()
+				if e.ship == player.id:
+					hud.toast("Black flag up: merchants are prey, patrols will fight you" if player.black else ("Black flag down, but the League still hunts you" if player.outlaw() else "Black flag down: you sail in peace with the League"))
+			"standing":
+				if e.ship == player.id: hud.toast(e.text)
+			"town":
+				land.show_level(e.port, e.level)
+				hud.toast("%s has grown to level %d" % [sim.map.ports[e.port].name, e.level])
+			"watched":
+				if e.ship == player.id: hud.toast("A patrol is looking at you. Get away or hide!")
+			"bottle":
+				if e.ship == player.id:
+					Fx.play("loot", _on_sea(e.pos, 1.0), 1.5)
+					hud.toast("A sketch in a bottle! Somewhere near %s" % sim.map.ports[e.near].name)
+			"salvage":
+				if e.ship == player.id:
+					Fx.play("loot", _on_sea(e.pos, 1.0), 2.5)
+					hud.toast("%s   +%d gold%s" % ["Treasure!   +40 XP" if e.chest else "From the wreck:", e.gold, "   +%d goods" % e.goods if e.goods > 0 else ""])
+					if e.prize != "": hud.toast("Found: %s" % e.prize)
+					_save_captain()
 			"cannon":
 				if near:
 					var at := _on_sea(e.pos, float(e.height)) + Vector3(e.dir.x, 0, e.dir.y) * 2.2
@@ -393,6 +426,19 @@ func _draw_swarms(alpha: float) -> void:
 		var c := sim.crates[i]
 		var basis_ := Basis.from_euler(Vector3(sin(sim.time * 1.3 + c.id) * 0.25, float(c.id) + sim.time * 0.2, cos(sim.time * 1.1 + c.id) * 0.25))
 		mm.set_instance_transform(i, Transform3D(basis_, _on_sea(c.pos, 0.25)))
+	for k in 2:
+		var list := sim.wrecks if k else sim.bottles
+		mm = _finds[k].multimesh
+		mm.visible_instance_count = mini(list.size(), mm.instance_count)
+		for i in mm.visible_instance_count:
+			var f := list[i]
+			var sway := Vector3(sin(sim.time * 0.9 + f.id) * (0.05 if k else 0.3), f.id * 2.4, cos(sim.time * 0.7 + f.id) * (0.05 if k else 0.3))
+			mm.set_instance_transform(i, Transform3D(Basis.from_euler(sway), _on_sea(f.pos, 0.0)))
+	if sim.time > _glint: # rings on the water draw the eye
+		_glint = sim.time + 1.6
+		for f in sim.bottles + sim.wrecks:
+			if (f.pos as Vector2).distance_to(player.pos) < 170.0: _ring(f.pos, 5.0, 1.5)
+		if not player.chart.is_empty() and player.pos.distance_to(player.chart.pos) < Salvage.CLOSE: _ring(player.chart.pos, 14.0, 1.6)
 
 func _draw_zones(alpha: float, delta: float) -> void:
 	var live := {}
@@ -483,6 +529,35 @@ func _crate_mesh() -> Mesh:
 	st.set_material(Look.solid)
 	return st.commit()
 
+func _bottle_mesh() -> Mesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var glass := Color(0.30, 0.75, 0.50)
+	var tilt := Vector3(0.35, 1.0, 0.0).normalized()
+	var at := func(h: float) -> Vector3: return tilt * h
+	ShipBuilder._cylinder(st, at.call(-0.6), at.call(0.9), 0.55, 0.55, glass, 9)
+	ShipBuilder._cylinder(st, at.call(0.9), at.call(1.35), 0.55, 0.2, glass, 9)
+	ShipBuilder._cylinder(st, at.call(1.35), at.call(1.9), 0.2, 0.2, glass, 7)
+	ShipBuilder._cylinder(st, at.call(1.9), at.call(2.2), 0.24, 0.2, Color(0.80, 0.58, 0.34), 7)
+	ShipBuilder._cylinder(st, at.call(0.1), at.call(0.6), 0.58, 0.58, Color(0.97, 0.90, 0.70), 9)
+	st.generate_normals()
+	st.set_material(Look.solid)
+	return st.commit()
+
+func _wreck_mesh() -> Mesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var wood := Color(0.36, 0.25, 0.17)
+	var lean := Vector3(0.45, 1.0, 0.15).normalized()
+	ShipBuilder._cylinder(st, lean * -3.0, lean * 6.5, 0.32, 0.18, wood, 7)
+	ShipBuilder._cylinder(st, lean * 4.4 + Vector3(-0.8, 0.5, -2.4), lean * 4.4 + Vector3(0.8, -0.5, 2.4), 0.13, 0.13, wood, 5)
+	for i in 4: # what is left of the sail, and planks about it
+		ShipBuilder._box(st, lean * 3.5 + Vector3(0.1 * i, -0.3 * (i % 2), -1.5 + i * 0.95), Vector3(0.08, 1.7 - 0.5 * (i % 3), 0.85), Color(0.86, 0.80, 0.66))
+		ShipBuilder._box(st, Vector3(cos(i * 1.9) * 3.2, 0.1, sin(i * 1.9) * 3.2), Vector3(2.0 - i * 0.3, 0.16, 0.45), wood.lightened(0.12 * (i % 2)))
+	st.generate_normals()
+	st.set_material(Look.solid)
+	return st.commit()
+
 func _target_marker() -> void:
 	var t := TorusMesh.new()
 	t.inner_radius = 0.93
@@ -548,7 +623,7 @@ func _save_captain() -> void:
 		return
 	var f := FileAccess.open(SAVE, FileAccess.WRITE)
 	if f != null:
-		f.store_string(JSON.stringify({ ship = player.def.id, gold = player.gold, xp = player.xp, cargo = player.cargo, paid = player.paid, contract = Contracts.to_save(player), barrels = player.barrels, gear = player.gear, gear_owned = player.gear_owned, version = 1 }))
+		f.store_string(JSON.stringify({ ship = player.def.id, gold = player.gold, xp = player.xp, cargo = player.cargo, paid = player.paid, contract = Contracts.to_save(player), barrels = player.barrels, gear = player.gear, gear_owned = player.gear_owned, standing = player.standing, towns = sim.map.ports.map(func(p: Dictionary) -> float: return p.growth), chart = [player.chart.pos.x, player.chart.pos.y] if not player.chart.is_empty() else [], version = 1 }))
 
 ## Saves from before gear existed simply have none. Anything unknown is dropped.
 func _load_gear(d: Dictionary) -> void:
@@ -561,6 +636,24 @@ func _load_gear(d: Dictionary) -> void:
 		var id := str(fitted[place])
 		if player.gear_owned.has(id) and Gear.ITEMS[id].place == place:
 			player.gear[place] = id
+
+## Standing, towns and the sketch. Missing or broken values leave things as at the start.
+func _load_world(d: Dictionary) -> void:
+	var list := func(key: String, size: int) -> Array:
+		var a: Array = d[key] if d.get(key) is Array else []
+		return a if a.size() == size and a.all(func(v: Variant) -> bool: return v is float and is_finite(v)) else []
+	var standing: Array = list.call("standing", 2)
+	for i in standing.size():
+		player.standing[i] = clampf(standing[i], -100.0, 100.0)
+	var towns: Array = list.call("towns", sim.map.ports.size())
+	for i in towns.size():
+		sim.map.ports[i].growth = maxf(0.0, towns[i])
+		sim.map.ports[i].level = Towns.level_for(sim.map.ports[i].growth)
+		land.show_level(i, sim.map.ports[i].level)
+	var chart: Array = list.call("chart", 2)
+	if not chart.is_empty():
+		var at := Vector2(chart[0], chart[1])
+		player.chart = { pos = at, near = sim.map.nearest_port(at).number }
 
 func _load_captain() -> void:
 	for a in OS.get_cmdline_user_args():
@@ -580,6 +673,7 @@ func _load_captain() -> void:
 			if kind >= 0 and kind < SimWorld.BARRELS.size():
 				sim.carry(player, i, kind)
 		player.contract = Contracts.from_save(sim, d.get("contract"))
+		_load_world(d)
 		var paid: Dictionary = d.paid if d.get("paid") is Dictionary else {}
 		for g in Market.GOODS:
 			var n := int((d.get("cargo", {}) as Dictionary).get(g, 0))

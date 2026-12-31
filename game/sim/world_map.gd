@@ -12,7 +12,7 @@ const SEA_FLOOR := -12.0
 var seed_value := 7
 var heights := PackedFloat32Array()
 var islands: Array[Dictionary] = [] ## {pos, radius, height}
-var ports: Array[Dictionary] = [] ## {name, pos (dock, on water), land, dir, board (contracts)} and what Market.open adds
+var ports: Array[Dictionary] = [] ## {name, pos (dock, on water), land, dir, board (contracts), growth, level (see Towns)} and what Market.open adds
 
 func _init(p_seed := 7) -> void:
 	seed_value = p_seed
@@ -80,7 +80,7 @@ func _place_ports() -> void:
 		var p: Vector2 = isl.pos
 		while height_at(p) > 0.3 or height_at(p + dir * 14.0) > -1.0:
 			p += dir * 2.0
-		ports.append({ name = names[i], land = p, pos = p + dir * 26.0, dir = dir, board = [] })
+		ports.append({ name = names[i], land = p, pos = p + dir * 26.0, dir = dir, board = [], growth = 0.0, level = 1 })
 		Market.open(ports[i], i)
 
 func _to_grid(p: Vector2) -> Vector2:

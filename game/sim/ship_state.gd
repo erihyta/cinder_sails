@@ -2,7 +2,7 @@ class_name ShipState
 extends RefCounted
 ## Everything the server needs to know about one ship. Plain data, 2D only.
 
-enum Faction { PLAYER, MERCHANT, PIRATE }
+enum Faction { PLAYER, MERCHANT, PIRATE, PATROL } ## merchants and patrols are the League's
 enum Ammo { ROUND, CHAIN }
 
 var id := 0
@@ -32,6 +32,8 @@ var in_barrel := -1 ## barrel to throw now, an index into SimWorld.BARRELS; must
 var in_throw := Vector2.INF ## where to, or INF to let the crew choose
 var in_ammo := Ammo.ROUND
 var in_anchor := false ## hold the bow anchor down, if one is fitted
+var in_black := false ## fly the black flag: League ships become prey
+var in_dive := false ## hold while lying still over a wreck or treasure
 var in_target := 0 ## ship the captain picked for auto-aim, or 0
 
 # Condition
@@ -63,6 +65,10 @@ var gold := 0
 var xp := 0
 var cargo := {}
 var paid := {} ## good -> gold given for what is aboard; nothing for what was fished up
+var standing: Array[float] = [0.0, 0.0] ## with the League and the Free Captains, see Towns
+var black := false ## the black flag is up
+var chart := {} ## sketch out of a bottle, see Salvage
+var dive := 0.0 ## 0..1, how far the divers are
 var contract := {} ## see Contracts, empty for none
 var gear := {} ## place -> item fitted
 var gear_owned := {} ## item -> grade 1..3
@@ -142,4 +148,22 @@ func cargo_used() -> int:
 	return n
 
 func hostile_to(o: ShipState) -> bool:
-	return (faction == Faction.PIRATE) != (o.faction == Faction.PIRATE)
+	var pirate := faction == Faction.PIRATE
+	if pirate != (o.faction == Faction.PIRATE):
+		return not (o if pirate else self)._pact()
+	return not pirate and (_raids(o) or o._raids(self))
+
+func outlaw() -> bool:
+	return standing[Towns.LEAGUE] <= Towns.OUTLAW
+
+func _pact() -> bool:
+	return black and standing[Towns.FREE] >= Towns.PACT
+
+func _raids(o: ShipState) -> bool:
+	if faction != Faction.PLAYER:
+		return false
+	return black and o.faction == Faction.MERCHANT or (black or outlaw()) and o.faction == Faction.PATROL
+
+## Goes after enemies, instead of running from them.
+func hunts() -> bool:
+	return faction == Faction.PIRATE or faction == Faction.PATROL

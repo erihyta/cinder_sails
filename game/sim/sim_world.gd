@@ -20,6 +20,9 @@ const PORT_REACH := 34.0 ## metres from the dock at which a ship can trade
 const CELL := 32.0 ## size of the squares that sort ships for hit checks
 const PIRATES := 11
 const MERCHANTS := 7
+const PATROLS := 3
+const PATROL_NAME := "League patrol"
+const FLAG_CALM := 5.0 ## seconds without a hit before the flag can change
 const ABILITY_TIME := { press_sail = 6.0, rapid_fire = 8.0, repair_crew = 8.0, brace = 6.0, mortar = 0.0 }
 const ABILITY_CD := { press_sail = 22.0, rapid_fire = 28.0, repair_crew = 40.0, brace = 26.0, mortar = 9.0 }
 
@@ -67,6 +70,8 @@ var storm := 0.0 ## 0 fair .. 1 full storm
 var ships := {} ## id -> ShipState
 var shots: Array[Dictionary] = []
 var crates: Array[Dictionary] = []
+var bottles: Array[Dictionary] = [] ## see Salvage, as are the wrecks
+var wrecks: Array[Dictionary] = []
 var zones: Array[Dictionary] = [] ## patches on the water: {id, kind, owner, pirate, pos, prev, radius, left, power}
 var events: Array[Dictionary] = []
 var _bumps := {} ## pair of ship ids -> time until which they cannot ram again
@@ -79,6 +84,7 @@ func _init(p_seed := 7) -> void:
 	trade_rng.seed = p_seed + 99
 	for port in map.ports:
 		Contracts.fill(self, port)
+	Salvage.stock(self)
 
 func add_ship(ship_id: String, faction: ShipState.Faction, pos: Vector2, heading := 0.0, ai := true) -> ShipState:
 	var s := ShipState.new()
@@ -102,6 +108,8 @@ func populate() -> void:
 		_spawn_npc(ShipState.Faction.PIRATE)
 	for i in MERCHANTS:
 		_spawn_npc(ShipState.Faction.MERCHANT)
+	for i in PATROLS:
+		_spawn_npc(ShipState.Faction.PATROL)
 
 func _spawn_npc(faction: ShipState.Faction) -> void:
 	for i in 60:
@@ -119,8 +127,12 @@ func _spawn_npc(faction: ShipState.Faction) -> void:
 		# Waters get rougher away from the middle of the map.
 		var danger := clampf(p.length() / 620.0 + rng.randf_range(-0.25, 0.2), 0.0, 1.0)
 		var tier := 1 if danger < 0.5 else (2 if danger < 0.88 else 3)
+		if faction == ShipState.Faction.PATROL:
+			tier = maxi(tier, 2)
 		var s := add_ship(pick_ship(tier, faction == ShipState.Faction.MERCHANT, rng), faction, p, rng.randf() * TAU)
 		s.ai_side = 1.0 if rng.randf() < 0.5 else -1.0
+		if faction == ShipState.Faction.PATROL:
+			s.captain = PATROL_NAME
 		if faction == ShipState.Faction.MERCHANT:
 			carry(s, 0, Barrel.FOG)
 			s.slots = 1
@@ -135,7 +147,10 @@ func pick_ship(tier: int, trader: bool, dice := trade_rng) -> String:
 		return int(d.tier) == tier and (d.cls == "trader") == trader)
 	return pick[dice.randi_range(0, pick.size() - 1)].id if not pick.is_empty() else ("harvest" if trader else "valiant")
 
+## Nobody is attacked near a port, but a League port shelters no raider.
 func in_safe_water(s: ShipState) -> bool:
+	if s.faction == ShipState.Faction.PLAYER and (s.black or s.outlaw()) and Towns.side(map.nearest_port(s.pos)) == Towns.LEAGUE:
+		return false
 	return s.pos.distance_to(map.nearest_port(s.pos).pos) < SAFE_RADIUS and s.since_hit > 4.0
 
 func step() -> void:
@@ -165,6 +180,7 @@ func step() -> void:
 	_crates(dt)
 	_trade_winds()
 	Contracts.step(self, dt)
+	Salvage.step(self, dt)
 	_cleanup()
 
 # --- Movement ---------------------------------------------------------------
@@ -324,6 +340,9 @@ func _timers(s: ShipState, dt: float) -> void:
 	s.gun_clock += dt * rapid
 	s.ability_cd = maxf(0.0, s.ability_cd - dt)
 	s.since_hit += dt
+	if s.in_black != s.black and s.since_hit > FLAG_CALM:
+		s.black = s.in_black
+		events.append({ type = "flag", ship = s.id })
 	for i in BARRELS.size():
 		s.barrel_cd[i] = maxf(0.0, s.barrel_cd[i] - dt)
 	if s.in_barrel >= 0 and s.carries(s.in_barrel) and s.barrel_cd[s.in_barrel] <= 0.0:
@@ -715,7 +734,7 @@ func _zones(dt: float) -> void:
 				s.burn_by = z.owner
 				if s.def.douses > 0.0:
 					z.left -= 5.0 * dt
-			elif z.pirate == (s.faction == ShipState.Faction.PIRATE):
+			elif not ships[z.owner].hostile_to(s) if ships.has(z.owner) else z.pirate == (s.faction == ShipState.Faction.PIRATE):
 				mend = maxf(mend, z.power) # two patches mend no faster than one
 		if mend > 0.0:
 			s.mending = true
@@ -774,8 +793,10 @@ func _sink(s: ShipState) -> void:
 		xp = 0
 	if killer != null and s.since_hit < 20.0 and not killer.ai:
 		killer.xp += xp
+		Towns.judge(self, killer, s, betrayed)
 	events.append({ type = "sink", ship = s.id, pos = s.pos, by = s.last_hit_by, xp = xp })
 	if s.ai and (not betrayed or killer.ai):
+		Salvage.leave_wreck(self, s)
 		for i in 1 + int(s.def.tier):
 			crates.append({ id = _next_id, pos = s.pos + Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(2, 9), gold = rng.randi_range(25, 60), good = "", n = 0, life = 90.0 })
 			_next_id += 1
@@ -815,6 +836,9 @@ func _trade_winds() -> void:
 	var second := tick / 30
 	for port in map.ports:
 		Market.fade(port, 1.0, storm)
+		if port.level < Towns.level_for(port.growth):
+			port.level += 1
+			events.append({ type = "town", port = port.number, level = port.level })
 		if (second + int(port.number) * 15) % int(Contracts.RENEW) == 0:
 			if (port.board as Array).size() >= Contracts.BOARD:
 				port.board.pop_front()
@@ -840,7 +864,7 @@ func _cleanup() -> void:
 ## No captain has a contract about this guest, or is near enough to see it vanish.
 func _forgotten(s: ShipState) -> bool:
 	for o: ShipState in ships.values():
-		if not o.ai and (o.contract.get("ship", 0) == s.id or o.pos.distance_to(s.pos) < 320.0):
+		if not o.ai and (s.id in [o.contract.get("ship", 0), o.contract.get("guard", 0)] or o.pos.distance_to(s.pos) < 320.0):
 			return false
 	return true
 
@@ -851,7 +875,7 @@ func port_in_reach(s: ShipState) -> Dictionary:
 
 func trade(s: ShipState, good: String, amount: int) -> bool:
 	var port := port_in_reach(s)
-	if port.is_empty() or not Market.GOODS.has(good):
+	if port.is_empty() or not Market.GOODS.has(good) or Towns.refuses(s, port):
 		return false
 	return Market.deal(port, s, good, amount) > 0
 
@@ -886,15 +910,31 @@ func port_number(port: Dictionary) -> int:
 ## The next grade of an item costs its price less that of the one you have, and replaces it.
 func gear_cost(s: ShipState, id: String) -> int:
 	var have := int(s.gear_owned.get(id, 0))
-	return Gear.price(id, have + 1) - Gear.price(id, have)
+	var port := port_in_reach(s)
+	return roundi((Gear.price(id, have + 1) - Gear.price(id, have)) * (Towns.price_factor(s, port) if not port.is_empty() else 1.0))
 
 func buy_gear(s: ShipState, id: String) -> bool:
 	var port := port_in_reach(s)
 	var have := int(s.gear_owned.get(id, 0))
-	if port.is_empty() or not Gear.ITEMS.has(id) or have >= Gear.sold_at(port_number(port), id) or s.gold < gear_cost(s, id):
+	if port.is_empty() or not Gear.ITEMS.has(id) or Towns.refuses(s, port) or have >= Gear.sold_at(port_number(port), id, port.level) or s.gold < gear_cost(s, id):
 		return false
 	s.gold -= gear_cost(s, id)
 	gain_gear(s, id, have + 1)
+	return true
+
+## Gives a found item, or if the captain has as good a one, returns what it fetches instead.
+func award_gear(s: ShipState, id: String, grade: int) -> int:
+	if int(s.gear_owned.get(id, 0)) >= grade:
+		return Gear.price(id, grade) / 2
+	gain_gear(s, id, grade)
+	return 0
+
+## Buys off the League's anger, just enough to be served again.
+func pay_fine(s: ShipState) -> bool:
+	if port_in_reach(s).is_empty() or not s.outlaw() or s.gold < Towns.fine(s):
+		return false
+	s.gold -= Towns.fine(s)
+	Towns.think(self, s, Towns.LEAGUE, Towns.OUTLAW + 1.0 - s.standing[Towns.LEAGUE])
 	return true
 
 func gain_gear(s: ShipState, id: String, grade: int) -> void:
@@ -927,13 +967,18 @@ func grant_gear(s: ShipState) -> void:
 		s.gear_owned[id] = Gear.top_grade(id)
 	s.refit()
 
+func ship_cost(s: ShipState, d: Dictionary) -> int:
+	var port := port_in_reach(s)
+	return roundi(int(d.cost) * (Towns.price_factor(s, port) if not port.is_empty() else 1.0) / 10.0) * 10
+
 func buy_ship(s: ShipState, ship_id: String) -> bool:
-	if port_in_reach(s).is_empty() or not ShipCatalog.has(ship_id) or s.def.id == ship_id:
+	var port := port_in_reach(s)
+	if port.is_empty() or Towns.refuses(s, port) or not ShipCatalog.has(ship_id) or s.def.id == ship_id:
 		return false
 	var d := ShipCatalog.by_id(ship_id)
-	if d.status != "playable" or s.gold < int(d.cost) or s.xp < int(d.xp) or s.cargo_used() > int(d.cargo):
+	if d.status != "playable" or port.level < Towns.level_for_tier(d.tier) or s.gold < ship_cost(s, d) or s.xp < int(d.xp) or s.cargo_used() > int(d.cargo):
 		return false
-	s.gold -= int(d.cost)
+	s.gold -= ship_cost(s, d)
 	s.setup(ship_id)
 	events.append({ type = "refit", ship = s.id })
 	return true
@@ -945,8 +990,10 @@ func grant(s: ShipState, gold: int, xp: int) -> void:
 
 func respawn(s: ShipState) -> void:
 	var port := map.nearest_port(s.pos)
+	var lost := int(s.gold * 0.15)
+	Salvage.leave_own(self, s, lost)
 	s.setup(s.def.id)
-	s.gold = int(s.gold * 0.85)
+	s.gold -= lost
 	s.cargo.clear()
 	s.paid.clear()
 	s.pos = port.pos

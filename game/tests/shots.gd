@@ -348,6 +348,41 @@ func run() -> void:
 			await wait(1.5); await snap("contract_" + kind)
 			print("input: contract %s at sea %s" % [kind, took and not p.contract.is_empty()])
 			Contracts.end(g.sim, p, false, "called off")
+	if want("salvage"):
+		p.contract = {}; p.setup("resolve"); g.views[p.id].rebuild()
+		place(Vector2(-60, 20), 0.3); p.in_sail = 0; p.speed = 0.0
+		g.sim.bottles[0].pos = p.pos + Vector2(26, 8)
+		Salvage.leave_own(g.sim, p, 80); g.sim.wrecks[-1].pos = p.pos + Vector2(-6, -12)
+		await wait(0.5); await snap("finds")
+		Input.warp_mouse(root.size * 0.5)
+		var purse: int = p.gold
+		key(KEY_F, 7.0); await wait(2.5); await snap("diving"); await wait(5.2)
+		print("input: holding F dives %s" % (p.gold >= purse + 80), "" if p.gold >= purse + 80 else "(the window must keep the focus)")
+		p.chart = Salvage.chart(g.sim)
+		place(p.chart.pos + Vector2(30, 0), 0.3); await wait(1.0); await snap("sketch")
+	if want("flag"):
+		p.contract = {}; p.setup("resolve"); p.since_hit = 60.0
+		place(Vector2(-60, 20), 0.3)
+		await key(KEY_B, 0.05); await wait(0.3)
+		print("input: B raises the black flag %s" % p.black)
+		var prey := foe("marigold", Vector2(0, 45), 0.3, ShipState.Faction.MERCHANT)
+		var law := foe("resolve", Vector2(35, -40), 0.3, ShipState.Faction.PATROL); law.captain = SimWorld.PATROL_NAME
+		p.in_sail = 2; await wait(1.2); await snap("raid")
+		print("input: guns take merchants under it %s" % (prey.hp < float(prey.def.hp)))
+		p.since_hit = 60.0; await key(KEY_B, 0.05); await wait(0.3)
+		print("input: B strikes it again %s" % (not p.black))
+		prey.hp = 1.0; law.alive = false
+	if want("town"):
+		p.contract = {}
+		var home: Dictionary = g.sim.map.ports[0]
+		place(home.pos, 1.0); p.in_sail = 0; p.speed = 0.0; p.since_hit = 60.0
+		g.rig.set_view(0.7, 40, 95)
+		for level in 3:
+			home.growth = float(Towns.GROWTH[level]); await wait(1.3); await snap("town%d" % (level + 1))
+		p.standing[0] = -50.0; p.gold = 2000; g.hud.toggle_port(); await wait(0.3); await ui("Market"); await snap("outlaw")
+		await ui("Pay the fine  %d g" % Towns.fine(p))
+		print("input: the fine can be paid %s" % (not p.outlaw()))
+		await ui("Gear"); await snap("town_gear"); g.hud.toggle_port()
 	if want("big"):
 		refit("colossus"); place(Vector2(-60, 20), 0.3); p.in_sail = 3; p.speed = 7.0
 		foe("majesty", Vector2(20, 50), 0.3, ShipState.Faction.PLAYER).in_sail = 3

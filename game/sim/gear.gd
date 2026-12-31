@@ -36,17 +36,20 @@ const ITEMS := {
 ## What a ship has without gear, besides the numbers in the catalog. Shares, 1 = 100%.
 const EXTRA := { downwind = 0.0, upwind = 0.0, sail_guard = 0.0, fire_guard = 0.0, ram = 0.0, ram_back = SimWorld.RAM_BACK, anchor = 0.0, mend = 0.0, brew = 0.0, fog_follows = 0.0, fire_line = 0.0, douses = 0.0, traverse = SimWorld.TRAVERSE }
 
-## Every port sells the plain grade of everything but charms. Its own trade it sells in all grades.
+## Every port sells the plain grade of everything but charms. Its own trade it sells up to Fine,
+## from level 2 in all grades (charms start there), and at level 3 it has the rest up to Fine too.
 const TRADES: Array[Array] = [["Guns"], ["Sails", "Bow"], ["Hull", "Officer"], ["Charm"]]
 
 static func top_grade(id: String) -> int:
 	return ITEMS[id].by.size()
 
 ## The best grade the port with this number sells, 0 for none.
-static func sold_at(port: int, id: String) -> int:
+static func sold_at(port: int, id: String, level := 3) -> int:
 	if ITEMS[id].place in TRADES[port % TRADES.size()]:
-		return top_grade(id)
-	return 0 if ITEMS[id].place == "Charm" else 1
+		if ITEMS[id].place == "Charm":
+			return int(level >= 2)
+		return top_grade(id) if level >= 2 else 2
+	return 0 if ITEMS[id].place == "Charm" else (2 if level >= 3 else 1)
 
 static func price(id: String, grade: int) -> int:
 	if grade <= 0:

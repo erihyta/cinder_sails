@@ -71,6 +71,8 @@ static func deal(port: Dictionary, s: ShipState, good: String, n: int) -> int:
 		s.cargo[good] = held - moved
 		s.paid[good] = each * (held - moved)
 		s.xp += maxi(0, int(profit / 40.0)) # only a real gain teaches anything
+		if wants(port, good):
+			Towns.grow(port, maxf(0.0, profit) / 10.0)
 	return moved
 
 # --- Merchants of the computer ----------------------------------------------
@@ -86,6 +88,7 @@ static func turn_round(s: ShipState, w: SimWorld, at: int, afloat := false) -> v
 	var n := int(float(s.def.cargo) * 0.3)
 	s.cargo[good] = n
 	if not afloat:
+		Towns.grow(port, 1.0)
 		port.glut[good] -= n
 	var to: Array[int] = []
 	for p in w.map.ports:

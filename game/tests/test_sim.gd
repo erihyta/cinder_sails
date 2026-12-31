@@ -122,7 +122,7 @@ func _contract_tests() -> void:
 	var arrived := 0
 	var slowest := 0.0
 	for i in 5:
-		w = SimWorld.new(i + 1); home = w.map.ports[i]
+		w = SimWorld.new(i + 1); home = w.map.ports[[0, 1, 2, 4, 0][i]] # the League gives escorts
 		s = w.add_ship("resolve", ShipState.Faction.PLAYER, home.pos, 0.0, false)
 		c = give.call(w, home, s, "escort"); o = w.ships[c.ship]
 		t = 0.0
@@ -143,11 +143,121 @@ func _contract_tests() -> void:
 	w.step()
 	check(int(s.cargo.get("Rum", 0)) == 8 and s.gold > 0, "a sunk merchant leaves goods to fish up")
 
+func _side_tests() -> void:
+	var F := ShipState.Faction
+	var w := SimWorld.new()
+	var spot := open_water(w)
+	var s := w.add_ship("resolve", F.PLAYER, spot, 0.0, false)
+	var trader := w.add_ship("marigold", F.MERCHANT, spot + Vector2(0, 300), 0.0, false)
+	var guard := w.add_ship("resolve", F.PATROL, spot + Vector2(0, -300), 0.0, false)
+	var pirate := w.add_ship("resolve", F.PIRATE, spot + Vector2(300, 0), 0.0, false)
+	var foes := func() -> Array: return [s.hostile_to(trader), guard.hostile_to(s), pirate.hostile_to(s), pirate.hostile_to(guard), guard.hostile_to(trader)]
+	check(foes.call() == [false, false, true, true, false], "true colours: only pirates are enemies")
+	s.since_hit = 1.0; s.in_black = true; w.step()
+	check(not s.black, "no change of flag in a fight")
+	s.since_hit = 60.0; w.step()
+	check(s.black and foes.call() == [true, true, true, true, false], "black flag: the League is prey, pirates do not trust you yet")
+	s.standing[Towns.FREE] = 25.0
+	check(foes.call() == [true, true, false, true, false], "known to the Free Captains: pirates let you be")
+	var gold := s.gold
+	for i in 3:
+		trader = w.add_ship("marigold", F.MERCHANT, spot + Vector2(0, 300), 0.0, true)
+		trader.last_hit_by = s.id; trader.since_hit = 0.0; w._sink(trader)
+	check(s.outlaw() and s.standing[Towns.FREE] > 40.0 and w.events.any(func(e: Dictionary) -> bool: return e.type == "standing"), "three raids make an outlaw")
+	s.in_black = false; s.since_hit = 60.0; w.step()
+	check(guard.hostile_to(s) and not s.hostile_to(trader), "patrols hunt an outlaw under any flag")
+	var home := w.map.ports[0]
+	s.pos = home.pos; s.vel = Vector2.ZERO; s.gold = 5000; s.xp = 9999
+	check(not w.in_safe_water(s) and not w.trade(s, "Rum", 5) and not w.buy_gear(s, "long_guns") and not w.buy_ship(s, "bulwark") and not Contracts.take(w, s, home.board[0].id), "a League port deals with no outlaw and gives no shelter")
+	var fine := Towns.fine(s)
+	check(w.pay_fine(s) and s.gold == 5000 - fine and w.trade(s, "Rum", 5), "a fine of %d g settles it" % fine)
+	s.standing = [0.0, 0.0]
+	check(not w.buy_ship(s, "valiant") and Gear.sold_at(0, "long_guns", 1) == 2, "a small town has no tier 3 ships and no Master gear")
+	Towns.grow(home, 120.0); run(w, 1.1)
+	check(home.level == 2 and Gear.sold_at(0, "long_guns", 2) == 3 and Gear.sold_at(3, "sea_glass", 1) == 0 and Gear.sold_at(3, "sea_glass", 2) == 1, "a grown town has more to sell")
+	s.standing[Towns.LEAGUE] = 100.0
+	var tier3 := ShipCatalog.by_id("valiant")
+	check(w.ship_cost(s, tier3) < int(tier3.cost) * 0.9 and w.buy_ship(s, "valiant"), "friends pay less")
+	# How far trade alone brings a town: twelve good trips.
+	var to := w.map.ports[2]
+	s.setup("resolve"); s.cargo.clear(); s.paid.clear(); s.gold = 100000
+	var before: float = to.growth
+	Market.deal(home, s, "Rum", 32); Market.deal(to, s, "Rum", -32)
+	print("sides: one trip with rum grows Copperhook by %.0f of the 100 it needs" % (to.growth - before))
+	# Smuggling.
+	w = SimWorld.new(); home = w.map.ports[3]
+	s = w.add_ship("resolve", F.PLAYER, home.pos, 0.0, false)
+	var c := {}
+	for i in 200:
+		home.board.clear()
+		c = Contracts._make(w, home)
+		if c.kind == "smuggle": break
+	home.board.append(c)
+	check(c.kind == "smuggle" and Towns.side(w.map.ports[c.to]) == Towns.LEAGUE and Contracts.take(w, s, c.id), "the Free Captains offer smuggling into League ports")
+	guard = w.ships[c.guard]
+	s.pos = guard.pos + Vector2(0, 40); w.step()
+	check(w.events.any(func(e: Dictionary) -> bool: return e.type == "watched") and not guard.hostile_to(s), "a patrol looks first")
+	s.pos = guard.pos + Vector2(0, 300); run(w, 1.0)
+	check(not s.contract.is_empty() and s.cargo_used() > 0, "getting away in time saves the goods")
+	for i in 120:
+		s.pos = guard.pos + Vector2(0, 40); w.step()
+	check(s.contract.is_empty() and s.standing[Towns.LEAGUE] == -8.0 and s.cargo_used() == 0, "staying near loses them")
+	# The new ways of the world, for four minutes, with patrols.
+	w = SimWorld.new(3); w.populate()
+	var sunk := [0, 0, 0, 0]
+	for i in 7200:
+		w.step()
+		for e in w.events:
+			if e.type == "sink": sunk[w.ships[e.ship].faction] += 1
+		w.events.clear()
+	var guards := w.ships.values().filter(func(x: ShipState) -> bool: return x.faction == F.PATROL).size()
+	check(guards == 3, "4 min with patrols: %d merchants, %d pirates, %d patrols sunk; growth %s" % [sunk[1], sunk[2], sunk[3], w.map.ports.map(func(p: Dictionary) -> int: return int(p.growth))])
+
+func _salvage_tests() -> void:
+	var w := SimWorld.new()
+	check(w.bottles.size() == Salvage.BOTTLES and w.bottles.all(func(b: Dictionary) -> bool: return w.map.height_at(b.pos) < -4.9), "bottles drift at sea")
+	var s := w.add_ship("resolve", ShipState.Faction.PLAYER, w.bottles[0].pos, 0.0, false)
+	w.step()
+	check(not s.chart.is_empty() and w.bottles.size() == Salvage.BOTTLES, "a bottle holds a sketch, another drifts in")
+	var fair := true
+	for i in 60:
+		var c := Salvage.chart(w)
+		var shore := 999.0
+		for k in 32:
+			for r: float in [10.0, 20.0, 30.0, 40.0, 50.0]:
+				if w.map.height_at(c.pos + Vector2.from_angle(TAU * k / 32) * r) > 0.0: shore = minf(shore, r)
+		fair = fair and w.map.height_at(c.pos) < -4.0 and shore <= 50.0
+	check(fair, "treasure lies off a coast, in water deep enough")
+	s.pos = s.chart.pos; s.in_dive = true; s.in_sail = 0; s.vel = Vector2.ZERO; s.speed = 0.0
+	run(w, 2.0)
+	check(s.dive > 0.4 and s.gold == 0, "diving takes time")
+	run(w, 3.0)
+	check(s.gold > 100 and s.chart.is_empty() and s.xp == 40, "the chest: %d gold" % s.gold)
+	var o := w.add_ship("marigold", ShipState.Faction.MERCHANT, open_water(w), 0.0, true)
+	o.cargo = { Rum = 16 }; w._sink(o)
+	check(w.wrecks.size() == 1 and w.wrecks[0].cargo.Rum == 8, "a sunk ship leaves a wreck")
+	w.crates.clear()
+	s.pos = o.pos + Vector2(10, 0); s.speed = 5.0; s.vel = Vector2(5, 0); s.in_dive = true; w.step()
+	check(s.dive == 0.0, "no diving under way")
+	s.pos = o.pos; s.speed = 0.0; s.vel = Vector2.ZERO
+	run(w, 5.0)
+	check(w.wrecks.is_empty() and int(s.cargo.get("Rum", 0)) >= 8, "divers bring up goods and gold")
+	s.gold = 1000; s.hp = 0.0; w._sink(s)
+	var lost := s.pos
+	w.respawn(s)
+	check(s.gold == 850 and s.cargo.is_empty() and w.wrecks.size() == 1, "your own wreck holds what you lost")
+	s.pos = lost; s.in_dive = true; run(w, 5.0)
+	check(s.gold == 1000 and int(s.cargo.get("Rum", 0)) >= 8, "and it can be fetched back")
+	w._sink(o); run(w, Salvage.WRECK_LIFE + 1.0)
+	check(w.wrecks.is_empty(), "wrecks break up in time")
+
 func _init() -> void:
 	var part := OS.get_cmdline_user_args()
 	if not "fight" in part:
 		_trade_tests()
 		_contract_tests()
+		_side_tests()
+		_salvage_tests()
 	if not "trade" in part:
 		_fight_tests()
 	print("%d failed" % fails)
@@ -527,7 +637,9 @@ func _fight_tests() -> void:
 	s.gold = 3000
 	check(not w.buy_gear(s, "fog_bell") and w.buy_gear(s, "oak_ribs") and s.gold == 2750 and s.gear.Hull == "oak_ribs", "a port sells plain gear, and an empty place gets it")
 	check(not w.buy_gear(s, "oak_ribs"), "better grades only where they are made")
-	check(w.buy_gear(s, "long_guns") and w.buy_gear(s, "long_guns") and w.buy_gear(s, "long_guns") and not w.buy_gear(s, "long_guns") and s.gold == 2750 - 1800, "grades cost the difference")
+	check(w.buy_gear(s, "long_guns") and w.buy_gear(s, "long_guns") and not w.buy_gear(s, "long_guns"), "Master grade waits for the town to grow")
+	w.map.ports[0].level = 2
+	check(w.buy_gear(s, "long_guns") and not w.buy_gear(s, "long_guns") and s.gold == 2750 - 1800, "grades cost the difference")
 	s.hp = float(s.def.hp) * 0.5
 	check(w.fit_gear(s, "oak_ribs") and s.def.hp == plain.hp and is_equal_approx(s.hp, float(s.def.hp) * 0.5) and w.fit_gear(s, "oak_ribs"), "taking a hull item off keeps the share of damage")
 	s.gear_owned.quartermaster = 3; w.fit_gear(s, "quartermaster"); s.cargo = { Sugar = int(s.def.cargo) }

@@ -6,7 +6,8 @@ extends Node3D
 const PAINT := {
 	ShipState.Faction.PLAYER: { canvas = Color(0.95, 0.91, 0.80), flag = Color(0.16, 0.42, 0.78), device = Color(0.10, 0.27, 0.52, 0.9), index = 0 },
 	ShipState.Faction.MERCHANT: { canvas = Color(0.88, 0.80, 0.60), flag = Color(0.90, 0.72, 0.20), device = Color(0.62, 0.22, 0.12, 0.8), index = 1 },
-	ShipState.Faction.PIRATE: { canvas = Color(0.22, 0.20, 0.22), flag = Color(0.72, 0.08, 0.08), device = Color(0.80, 0.77, 0.70, 0.85), index = 2 } }
+	ShipState.Faction.PIRATE: { canvas = Color(0.22, 0.20, 0.22), flag = Color(0.72, 0.08, 0.08), device = Color(0.80, 0.77, 0.70, 0.85), index = 2 },
+	ShipState.Faction.PATROL: { canvas = Color(0.97, 0.96, 0.93), flag = Color(0.90, 0.72, 0.20), device = Color(0.80, 0.60, 0.12, 0.95), index = 1 } }
 const WAKE_LIFE := 6.0 # as in wake.gdshader
 const WAKE_COLS := 7
 
@@ -61,7 +62,10 @@ func rebuild() -> void:
 	_smoke = null
 	_burning = null
 	_mending = null
-	model = ShipBuilder.build(state.def, PAINT[state.faction])
+	var paint: Dictionary = PAINT[state.faction]
+	if state.black:
+		paint = paint.merged({ flag = Color(0.05, 0.05, 0.06), device = Color(0.05, 0.05, 0.06, 0.9), index = 2 }, true)
+	model = ShipBuilder.build(state.def, paint)
 	_tilt.add_child(model.root)
 	_tilt.position = Vector3.ZERO
 	_trail.clear()

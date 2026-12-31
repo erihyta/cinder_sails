@@ -3,13 +3,16 @@ extends RefCounted
 ## The boards in port and what becomes of a contract. Lives in SimWorld, so a server decides
 ## what is done and paid. A captain has one contract at a time, in ShipState.contract:
 ## {id, kind, from, to (port numbers), pay, xp, left (seconds)} and, by kind,
-## load + good, tier + name + gear + grade, ship (id once at sea), sprung (ambush done).
+## load + good, tier + name + gear + grade, ship (id once at sea), sprung (ambush done), guard (id
+## of the patrol in a smuggler's way), seen (seconds one has looked).
 
-const KINDS: Array[String] = ["deliver", "escort", "hunt", "help"]
+const KINDS: Array[Array] = [["deliver", "escort", "hunt", "help"], ["deliver", "smuggle", "raid", "help"]] ## by side
 const BOARD := 3
 const RENEW := 90.0 ## seconds between changes to a board
 const NAMES: Array[String] = ["Black Meg", "One-Eyed Tobias", "Red Annick", "The Vicar", "Salt Moreau", "Hollow Jack", "Widow Crane", "Bram the Quiet", "Lady Cinder", "Old Pike"]
 const NEAR := 200.0 ## metres within which the captain must be to have had a hand in it
+const SPOTTED := 55.0 ## metres at which a patrol smells a smuggler
+const SEARCH := 3.0 ## seconds it needs
 const HULL_START := 0.25
 const HULL_DONE := 0.65 ## two repair barrels
 
@@ -19,13 +22,16 @@ static func fill(w: SimWorld, port: Dictionary) -> void:
 
 static func _make(w: SimWorld, port: Dictionary) -> Dictionary:
 	var rng := w.trade_rng
-	var kinds := KINDS.filter(func(k: String) -> bool:
+	var kinds := KINDS[Towns.side(port)].filter(func(k: String) -> bool:
 		return not (port.board as Array).any(func(old: Dictionary) -> bool: return old.kind == k))
 	var others: Array[Dictionary] = w.map.ports.filter(func(p: Dictionary) -> bool: return p.number != port.number)
+	var kind: String = kinds[rng.randi_range(0, kinds.size() - 1)]
+	if kind == "smuggle": # only the League has laws to break
+		others = others.filter(func(p: Dictionary) -> bool: return Towns.side(p) == Towns.LEAGUE)
 	var to: Dictionary = others[rng.randi_range(0, others.size() - 1)]
 	var way: float = (port.pos as Vector2).distance_to(to.pos)
 	w.last_contract += 1
-	var c := { id = w.last_contract, kind = kinds[rng.randi_range(0, kinds.size() - 1)], from = port.number, to = to.number, left = 600.0 }
+	var c := { id = w.last_contract, kind = kind, from = port.number, to = to.number, left = 600.0 }
 	match c.kind:
 		"deliver":
 			c.load = [6, 10, 14, 20, 30][rng.randi_range(0, 4)]
@@ -46,6 +52,15 @@ static func _make(w: SimWorld, port: Dictionary) -> Dictionary:
 			c.grade = mini(Gear.top_grade(c.gear), 1 if c.tier == 1 else 2)
 			c.pay = [200, 400, 700][c.tier - 1]
 			c.xp = 40 * int(c.tier)
+		"smuggle":
+			c.load = [6, 10, 14][rng.randi_range(0, 2)]
+			c.pay = _round(120.0 + way * 0.4 + c.load * 8.0)
+			c.xp = 35
+			c.left = roundf(120.0 + way / 3.0)
+		"raid":
+			c.tier = 1 + rng.randi_range(0, 1)
+			c.pay = 250 * int(c.tier)
+			c.xp = 30 * int(c.tier)
 		"help":
 			c.pay = _round(200.0 + way * 0.1)
 			c.xp = 30
@@ -61,13 +76,15 @@ static func refusal(s: ShipState, c: Dictionary) -> String:
 		return "One at a time"
 	if s.cargo_used() + int(c.get("load", 0)) > int(s.def.cargo):
 		return "Needs %d hold" % c.load
+	if s.black and c.kind in ["escort", "hunt", "help"]:
+		return "Strike the black flag"
 	if c.kind == "help" and not s.carries(SimWorld.Barrel.REPAIR):
 		return "Needs Repair barrel"
 	return ""
 
 static func take(w: SimWorld, s: ShipState, id: int) -> bool:
 	var port := w.port_in_reach(s)
-	if port.is_empty():
+	if port.is_empty() or Towns.refuses(s, port):
 		return false
 	for c: Dictionary in port.board:
 		if c.id != id or refusal(s, c) != "":
@@ -87,6 +104,14 @@ static func take(w: SimWorld, s: ShipState, id: int) -> bool:
 				o.setup(o.def.id)
 				o.slots = 1
 				w.carry(o, 0, [SimWorld.Barrel.EXPLOSIVE, SimWorld.Barrel.FIRE, SimWorld.Barrel.RAM][w.trade_rng.randi_range(0, 2)])
+			"raid":
+				o = _guest(w, w.pick_ship(c.tier, true), ShipState.Faction.MERCHANT, to, 170.0, 330.0)
+			"smuggle":
+				var guard := _guest(w, w.pick_ship(2, false), ShipState.Faction.PATROL, to, 90.0, 190.0)
+				guard.captain = SimWorld.PATROL_NAME
+				guard.errand = c.to
+				c.guard = guard.id
+				c.seen = 0.0
 			"help":
 				o = _guest(w, w.pick_ship(1 + w.trade_rng.randi_range(0, 1), true), ShipState.Faction.MERCHANT, to, 130.0, 260.0)
 				o.stricken = true
@@ -131,14 +156,28 @@ static func _follow(w: SimWorld, s: ShipState, c: Dictionary, dt: float) -> void
 		if s.pos.distance_to(to) < SimWorld.PORT_REACH:
 			end(w, s, true)
 		return
+	if c.kind == "smuggle":
+		var watched := false
+		for x: ShipState in w.ships.values():
+			if x.faction == ShipState.Faction.PATROL and x.alive and x.pos.distance_to(s.pos) < SPOTTED and w.can_see(x, s):
+				watched = true
+		if watched and c.seen <= 0.0:
+			w.events.append({ type = "watched", ship = s.id })
+		c.seen = maxf(0.0, c.seen + (dt if watched else -dt * 0.5))
+		if s.pos.distance_to(to) < SimWorld.PORT_REACH:
+			end(w, s, true)
+		elif c.seen > SEARCH:
+			Towns.think(w, s, Towns.LEAGUE, -8.0)
+			end(w, s, false, "a patrol seized the goods")
+		return
 	var o: ShipState = w.ships.get(c.ship)
 	var near := o != null and s.pos.distance_to(o.pos) < NEAR
 	var gone := o == null or not o.alive
 	match c.kind:
-		"hunt":
+		"hunt", "raid":
 			if gone:
 				var mine := o != null and (o.last_hit_by == s.id or near)
-				end(w, s, mine, "someone else sank %s" % c.name)
+				end(w, s, mine, "someone else sank %s" % c.get("name", "the merchant"))
 		"escort":
 			if gone:
 				end(w, s, false, "the merchant was sunk")
@@ -175,11 +214,12 @@ static func end(w: SimWorld, s: ShipState, done: bool, why := "") -> void:
 	if done:
 		gold = c.pay
 		if c.has("gear"):
-			if int(s.gear_owned.get(c.gear, 0)) < int(c.grade):
-				w.gain_gear(s, c.gear, c.grade)
-				prize = Gear.title(c.gear, c.grade)
-			else: # already has as good a one
-				gold += Gear.price(c.gear, c.grade) / 2
+			var worth := w.award_gear(s, c.gear, c.grade)
+			gold += worth
+			if worth == 0: prize = Gear.title(c.gear, c.grade)
+		var giver := w.map.ports[c.from]
+		Towns.think(w, s, Towns.side(giver), 5.0)
+		Towns.grow(w.map.ports[c.to] if c.kind == "deliver" else giver, 20.0)
 		s.gold += gold
 		s.xp += int(c.xp)
 	w.events.append({ type = "contract", ship = s.id, done = done, why = why, gold = gold, xp = c.xp if done else 0, prize = prize })
@@ -195,6 +235,8 @@ static func title(w: SimWorld, c: Dictionary) -> String:
 		"deliver": return "Deliver %d %s to %s" % [c.load, c.good, there]
 		"escort": return "Escort a merchant to %s" % there
 		"hunt": return "Sink %s, near %s" % [c.name, there]
+		"smuggle": return "Smuggle goods into %s" % there
+		"raid": return "Take a merchant near %s" % there
 	return "Mend a ship near %s" % there
 
 static func about(c: Dictionary) -> String:
@@ -202,6 +244,10 @@ static func about(c: Dictionary) -> String:
 		"deliver": return "The goods are loaded for you and fill %d of your hold." % c.load
 		"escort": return "Stay close. Pirates know the route."
 		"hunt": return "Tier %d pirate. Carries: %s." % [c.tier, Gear.title(c.gear, c.grade)]
+	if c.kind == "smuggle":
+		return "%d of your hold. Keep %d m from patrols, or hide in fog." % [c.load, int(SPOTTED)]
+	if c.kind == "raid":
+		return "Tier %d ship. You need the black flag, and the League will not like it." % c.tier
 	return "Two repair barrels will do; a tap throws them its way. You may not be alone."
 
 # --- Saving -----------------------------------------------------------------
@@ -214,6 +260,8 @@ static func from_save(w: SimWorld, d: Variant) -> Dictionary:
 	if not d is Dictionary or d.get("kind") != "deliver" or not str(d.get("good", "")) in Market.GOODS:
 		return {}
 	var c := { kind = "deliver", good = str(d.good), left = float(d.get("left", 0.0)) }
+	if int(d.get("from", -1)) < 0 or int(d.get("from", -1)) >= w.map.ports.size():
+		return {}
 	for k: String in ["id", "from", "to", "load", "pay", "xp"]:
 		if not d.get(k) is float:
 			return {}

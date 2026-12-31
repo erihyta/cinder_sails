@@ -30,13 +30,13 @@ static func think(s: ShipState, w: SimWorld, dt: float) -> void:
 		s.ai_lost = 0.0
 	elif target != null:
 		s.ai_lost += dt
-		if s.ai_lost > GIVE_UP or s.faction == ShipState.Faction.PIRATE and s.pos.distance_to(s.ai_seen) < 14.0:
+		if s.ai_lost > GIVE_UP or s.hunts() and s.pos.distance_to(s.ai_seen) < 14.0:
 			s.ai_target = 0
 			target = null
 	if decide and s.slots > 0:
 		_use_barrel(s, target if seen else null, w)
 	var want: Vector2
-	if target != null and s.faction == ShipState.Faction.PIRATE:
+	if target != null and s.hunts():
 		if seen:
 			want = _fight(s, target)
 		else: # lost in fog: sail to where they were last seen
@@ -52,7 +52,7 @@ static func think(s: ShipState, w: SimWorld, dt: float) -> void:
 			s.ai_goal = _next_goal(s, w)
 		want = (s.ai_goal - s.pos).normalized()
 		s.in_sail = 3 if s.guest and s.faction == ShipState.Faction.MERCHANT else 2 # an escort should not drag on
-	if s.faction == ShipState.Faction.PIRATE and seen and (s.dash > 0.0 or s.ai_ram > 0.0):
+	if s.hunts() and seen and (s.dash > 0.0 or s.ai_ram > 0.0):
 		want = _ram(s, target, w, dt)
 	else:
 		s.ai_ram = 0.0
@@ -61,7 +61,7 @@ static func think(s: ShipState, w: SimWorld, dt: float) -> void:
 	_steer(s, w, _avoid_land(s, w, want))
 
 static func _pick_target(s: ShipState, w: SimWorld) -> void:
-	var best := AGGRO if s.faction == ShipState.Faction.PIRATE else 100.0
+	var best := AGGRO if s.hunts() else 100.0
 	var old: ShipState = w.ships.get(s.ai_target)
 	if old == null or not old.alive or w.in_safe_water(old) or w.can_see(s, old):
 		s.ai_target = 0 # otherwise it is hidden, and remembered
@@ -146,6 +146,14 @@ static func _next_goal(s: ShipState, w: SimWorld) -> Vector2:
 		elif s.pos.distance_to(w.map.ports[s.errand].pos) < 60.0:
 			Market.turn_round(s, w, s.errand)
 		return w.map.ports[s.errand].pos
+	if s.faction == ShipState.Faction.PATROL and s.errand < 0: # from one League port to the next
+		var league := w.map.ports.filter(func(p: Dictionary) -> bool: return Towns.side(p) == Towns.LEAGUE and p.pos.distance_to(s.pos) > 60.0)
+		return league[w.trade_rng.randi_range(0, league.size() - 1)].pos
+	if s.faction == ShipState.Faction.PATROL: # keeps watch over one port
+		for i in 20:
+			var p: Vector2 = w.map.ports[s.errand].pos + Vector2.from_angle(w.trade_rng.randf() * TAU) * w.trade_rng.randf_range(70, 170)
+			if w.map.height_at(p) < -6.0:
+				return p
 	for i in 20:
 		var p := s.pos + Vector2.from_angle(w.rng.randf() * TAU) * w.rng.randf_range(120, 320)
 		if absf(p.x) < 700.0 and absf(p.y) < 700.0 and w.map.height_at(p) < -6.0:
