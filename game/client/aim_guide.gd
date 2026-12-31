@@ -16,6 +16,7 @@ var _fan := _material(1)
 var _arcs: Array[MeshInstance3D] = []
 var _targets: Array[MeshInstance3D] = []
 var _mortar: MeshInstance3D
+var _picked: MeshInstance3D
 var _paths: MultiMeshInstance3D
 var _ends: MultiMeshInstance3D
 var _ribbon := ShaderMaterial.new()
@@ -37,6 +38,7 @@ func setup(ocean: Ocean, air: Atmosphere) -> void:
 		_arcs.append(_add(fan, _fan))
 		_targets.append(_add(plane, _flat))
 	_mortar = _add(plane, _flat)
+	_picked = _add(plane, _flat)
 	var strip := PlaneMesh.new() # x 0..1 along the path, y -1..1 across
 	strip.orientation = PlaneMesh.FACE_Z
 	strip.size = Vector2(1, 2)
@@ -80,6 +82,9 @@ func update(sim: SimWorld, p: ShipState, views: Dictionary, zoom: float, cursor:
 		var t := sim.auto_target(p, side)
 		if t != null and views.has(t.id):
 			_show(_targets[i], (views[t.id] as ShipView).flat_pos, t.forward(), Vector2(float(t.def.length) * 0.42, float(t.def.beam) * 0.5 + 2.2), Color(GOLD if loaded else PALE, 1.0 if loaded else 0.45), 0.14)
+	if views.has(p.in_target): # a wider ring, so it reads together with the gold outline
+		var v: ShipView = views[p.in_target]
+		_show(_picked, v.flat_pos, v.state.forward(), Vector2(float(v.state.def.length) * 0.42, float(v.state.def.beam) * 0.5 + 4.0), FIRE, 0.0)
 	if guns and not mortar and cursor != Vector2.INF:
 		_draw_paths(sim, p, view.flat_pos - p.pos, zoom, cursor)
 	if mortar:

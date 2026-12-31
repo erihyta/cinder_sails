@@ -231,6 +231,8 @@ func _ship_tags() -> void:
 		var c := cam.unproject_position(at)
 		var hostile: bool = game.player.hostile_to(s)
 		_text(c - Vector2(0, 6), "%s  T%d" % [s.def.name, s.def.tier], 16, RED.lightened(0.25) if hostile else PAPER, BOLD, 0.5)
+		if s.id == game.player.in_target:
+			_text(c - Vector2(0, 26), "TARGET   %d m" % roundi(s.pos.distance_to(game.player.pos)), 17, GOLD, BOLD, 0.5)
 		_bar(Rect2(c - Vector2(34, 0), Vector2(68, 6)), s.hp / float(s.def.hp), RED if hostile else GREEN)
 	if _hit > 0.0:
 		var m := get_local_mouse_position()
