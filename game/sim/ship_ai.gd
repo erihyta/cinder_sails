@@ -48,6 +48,10 @@ static func think(s: ShipState, w: SimWorld, dt: float) -> void:
 			s.ai_goal = _next_goal(s, w)
 		want = (s.ai_goal - s.pos).normalized()
 		s.in_sail = 2
+	if s.faction == ShipState.Faction.PIRATE and seen and (s.dash > 0.0 or s.ai_ram > 0.0):
+		want = _ram(s, target, w, dt)
+	else:
+		s.ai_ram = 0.0
 	if s.mending and s.hp < float(s.def.hp) * 0.9:
 		s.in_sail = 1 # stay in the patch
 	_steer(s, w, _avoid_land(s, w, want))
@@ -80,6 +84,17 @@ static func _fight(s: ShipState, t: ShipState) -> Vector2:
 	var tangent := dir.rotated(-PI / 2.0 * s.ai_side)
 	return (tangent + dir * clampf((dist - ideal) / ideal, -0.9, 0.9)).normalized()
 
+## Swing the bow onto where the target will be, then go. The turn is the warning.
+static func _ram(s: ShipState, t: ShipState, w: SimWorld, dt: float) -> Vector2:
+	s.ai_ram -= dt
+	s.in_sail = 3
+	var dist := s.pos.distance_to(t.pos)
+	var dir := (t.pos + t.vel * dist / maxf(w.top_speed(s, true), 6.0) - s.pos).normalized()
+	if s.dash <= 0.0 and dist < w.dash_reach(s) * 0.8 and dist > float(s.def.length) and s.forward().dot(dir) > 0.98:
+		s.in_barrel = SimWorld.Barrel.RAM
+		s.ai_ram = 0.0
+	return dir
+
 ## NPCs carry one kind at most. They decide only now and then, and throw less exactly
 ## than a player's crew.
 static func _use_barrel(s: ShipState, t: ShipState, w: SimWorld) -> void:
@@ -93,6 +108,10 @@ static func _use_barrel(s: ShipState, t: ShipState, w: SimWorld) -> void:
 	if t == null or w.rng.randf() > 0.4:
 		return
 	var dist := s.pos.distance_to(t.pos)
+	if kind == SimWorld.Barrel.RAM:
+		if s.ai_ram <= 0.0 and s.hp > float(s.def.hp) * 0.35 and dist < w.dash_reach(s) * 1.3:
+			s.ai_ram = 6.0
+		return
 	if kind == SimWorld.Barrel.FOG:
 		if dist < 70.0 or s.since_hit < 3.0:
 			s.in_barrel = kind

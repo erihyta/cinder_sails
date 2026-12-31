@@ -22,16 +22,17 @@ const MERCHANTS := 7
 const ABILITY_TIME := { press_sail = 6.0, rapid_fire = 8.0, repair_crew = 8.0, brace = 6.0, mortar = 0.0 }
 const ABILITY_CD := { press_sail = 22.0, rapid_fire = 28.0, repair_crew = 40.0, brace = 26.0, mortar = 9.0 }
 
-## Thrown in any direction. life = seconds a patch stays. power = damage in broadsides of
+## What fits a slot. All but the last are barrels, thrown in any direction. life = seconds a patch stays. power = damage in broadsides of
 ## the thrower (fire: a second, as a share of what the guns of one side can do; repair:
-## share of the hull mended a second). own = a throw without aim lands on the thrower.
+## share of the hull mended a second; ram: times the damage of an ordinary ram). own = a throw without aim lands on the thrower.
 const BARRELS: Array[Dictionary] = [
 	{ id = "explosive", name = "Explosive", radius = 9.0, cd = 14.0, power = 1.5, life = 0.0, own = false },
 	{ id = "fire", name = "Fire", radius = 11.0, cd = 18.0, power = 0.9, life = 8.0, own = false },
 	{ id = "repair", name = "Repair", radius = 12.0, cd = 25.0, power = 0.04, life = 6.0, own = true },
 	{ id = "fog", name = "Fog", radius = 22.0, cd = 25.0, power = 0.0, life = 10.0, own = true },
+	{ id = "ram", name = "Ramming Speed", radius = 0.0, cd = 20.0, power = 2.0, life = 4.0, own = true },
 ]
-enum Barrel { EXPLOSIVE, FIRE, REPAIR, FOG }
+enum Barrel { EXPLOSIVE, FIRE, REPAIR, FOG, RAM }
 const THROW_RANGE := 60.0
 const THROW_MIN := 8.0
 const THROW_SPEED := 45.0
@@ -39,6 +40,14 @@ const THROW_TIME := 0.5 ## seconds, the shortest flight
 const SHOVE := 9.0 ## m/s an explosion gives a tier 1 ship at its middle
 const BURN_AFTER := 3.0 ## seconds a ship burns on after leaving the fire
 const DRIFT := 1.3 ## m/s fire and fog move downwind
+const DASH_SPEED := 1.5 ## Ramming Speed: times the top speed
+const DASH_WIND := 0.7 ## the least drive it gives, whatever the wind
+const DASH_HELM := 0.4 ## share of the rudder that still answers
+const SHIVER := 3.0 ## seconds of slow sailing after a miss
+const RAM := 0.0006 ## damage = this * hull of the rammer * closing speed squared
+const RAM_MOST := 0.6 ## one ram never takes more than this share of a hull
+const RAM_BACK := 0.5 ## share of the damage the rammer takes (without a ram fitted)
+const RAM_AGAIN := 2.0 ## seconds before the same two ships can ram again
 const SEE_CLOSE := 15.0 ## metres of water between two ships at which fog no longer hides them
 
 var map: WorldMap
@@ -53,6 +62,7 @@ var shots: Array[Dictionary] = []
 var crates: Array[Dictionary] = []
 var zones: Array[Dictionary] = [] ## patches on the water: {id, kind, owner, pirate, pos, prev, radius, left, power}
 var events: Array[Dictionary] = []
+var _bumps := {} ## pair of ship ids -> time until which they cannot ram again
 var _queue: Array[Dictionary] = [] ## guns of a rolling broadside still to go off
 var _next_id := 1
 
@@ -109,7 +119,7 @@ func _spawn_npc(faction: ShipState.Faction) -> void:
 			carry(s, 0, Barrel.FOG)
 			s.slots = 1
 		elif tier > 1 and rng.randf() < 0.6:
-			carry(s, 0, [Barrel.EXPLOSIVE, Barrel.FIRE, Barrel.REPAIR][rng.randi_range(0, 2)])
+			carry(s, 0, [Barrel.EXPLOSIVE, Barrel.FIRE, Barrel.REPAIR, Barrel.RAM][rng.randi_range(0, 3)])
 			s.slots = 1
 		return
 
@@ -145,26 +155,38 @@ func step() -> void:
 
 # --- Movement ---------------------------------------------------------------
 
-func _move(s: ShipState, dt: float) -> void:
+## What the ship would reach on this heading. At Ramming Speed all sail is set.
+func top_speed(s: ShipState, dashing: bool) -> float:
 	var d := s.def
-	var sail := clampi(s.in_sail, 0, 3)
 	var eff := Sailing.efficiency(Sailing.off_wind_degrees(s.heading, wind_to), Sailing.square_share(d.rig))
+	if dashing:
+		eff = maxf(eff, DASH_WIND) * DASH_SPEED
 	var load_factor := 1.0 - 0.12 * float(s.cargo_used()) / maxf(1.0, d.cargo)
-	var top: float = float(d.speed) * eff * Sailing.SAIL_POWER[sail] * lerpf(1.0, wind_strength, 0.6) * lerpf(0.45, 1.0, s.sail_hp) * load_factor
+	var top: float = float(d.speed) * eff * Sailing.SAIL_POWER[3 if dashing else clampi(s.in_sail, 0, 3)] * lerpf(1.0, wind_strength, 0.6) * lerpf(0.45, 1.0, s.sail_hp) * load_factor
 	if s.ability_time > 0.0 and d.ability == "press_sail":
 		top *= 1.45
+	return top * (0.5 if s.shiver > 0.0 else 1.0)
+
+func _move(s: ShipState, dt: float) -> void:
+	var d := s.def
+	var dashing := s.dash > 0.0
+	var sail := 3 if dashing else clampi(s.in_sail, 0, 3)
+	var top := top_speed(s, dashing)
 	if sail == 0 and s.in_reverse:
 		top = -1.8
 	var small := (ShipCatalog.MAX_TIER - float(d.tier)) / 6.0 # 1 for tier 1, 0 for tier 7
 	var accel := lerpf(1.6, 3.6, small)
 	if top < s.speed:
 		accel *= 0.75
+	elif dashing:
+		accel *= 2.5
 	s.speed = move_toward(s.speed, top, accel * dt)
-	s.rudder = move_toward(s.rudder, clampf(s.in_rudder, -1.0, 1.0), lerpf(1.6, 3.2, small) * dt)
+	s.rudder = move_toward(s.rudder, clampf(s.in_rudder, -1.0, 1.0) * (DASH_HELM if dashing else 1.0), lerpf(1.6, 3.2, small) * dt)
 	# Ships need way on to answer the helm, and turn a little tighter under less sail.
 	var way := 0.32 + 0.68 * clampf(absf(s.speed) / (float(d.speed) * 0.5), 0.0, 1.0)
 	var turn := deg_to_rad(float(d.turn)) * way * (0.82 if sail == 3 else 1.0)
-	s.heading = wrapf(s.heading + s.rudder * turn * dt, -PI, PI)
+	s.heading = wrapf(s.heading + (s.rudder * turn + s.spin) * dt, -PI, PI)
+	s.spin *= exp(-2.0 * dt)
 	s.speed *= 1.0 - 0.22 * absf(s.rudder) * dt
 	# Momentum: forward follows sail power, sideways slip bleeds off slowly.
 	var side := s.starboard()
@@ -221,15 +243,56 @@ func _collide_ships() -> void:
 			a.pos -= n * push * mb / (ma + mb) * 2.0
 			b.pos += n * push * ma / (ma + mb) * 2.0
 			var closing := (a.vel - b.vel).dot(n)
-			if closing > 2.5 and a.ground_cd <= 0.0 and b.ground_cd <= 0.0:
-				a.ground_cd = 1.2
-				b.ground_cd = 1.2
-				a.speed *= 0.5
-				b.speed *= 0.6
-				if a.hostile_to(b):
-					_damage(a, closing * 7.0 * mb / ma, 0.0, b.id)
-					_damage(b, closing * 7.0 * ma / mb, 0.0, a.id)
-				events.append({ type = "ram", pos = (c[0] + c[1]) * 0.5 })
+			var pair := Vector2i(a.id, b.id)
+			if closing > 2.5 and float(_bumps.get(pair, 0.0)) <= time:
+				_bumps[pair] = time + RAM_AGAIN
+				_bump(a, b, c[0], c[1], n, closing)
+	if _bumps.size() > 64:
+		for pair: Vector2i in _bumps.keys():
+			if float(_bumps[pair]) <= time:
+				_bumps.erase(pair)
+
+## How well a ship strikes another with its bow, 0 not at all .. 1 squarely into the side.
+## `at` = where it is touched, `n` = direction towards the other.
+func ram_square(s: ShipState, o: ShipState, at: Vector2, n: Vector2) -> float:
+	if (at - s.pos).dot(s.forward()) < float(s.def.length) * 0.28 or s.vel.dot(n) < 2.0:
+		return 0.0
+	return smoothstep(0.45, 0.92, s.forward().dot(n)) * lerpf(0.6, 1.0, absf(o.starboard().dot(n)))
+
+## Two hulls meet. Only a bow does harm; bow to bow both do. Friends just bump.
+func _bump(a: ShipState, b: ShipState, at_a: Vector2, at_b: Vector2, n: Vector2, closing: float) -> void:
+	var foes := a.hostile_to(b)
+	var qa := ram_square(a, b, at_a, n) if foes else 0.0
+	var qb := ram_square(b, a, at_b, -n) if foes else 0.0
+	var ha := RAM * float(a.def.hp) * closing * closing * qa
+	var hb := RAM * float(b.def.hp) * closing * closing * qb
+	var dash_a := float(BARRELS[Barrel.RAM].power) if a.dash > 0.0 else 1.0
+	var dash_b := float(BARRELS[Barrel.RAM].power) if b.dash > 0.0 else 1.0
+	a.speed *= lerpf(0.75, 0.3, qa)
+	b.speed *= lerpf(0.75, 0.3, qb)
+	if qa > 0.0: a.dash = 0.0 # it struck home, so no shivering sails
+	if qb > 0.0: b.dash = 0.0
+	if qa > 0.0: _knock(a, b, at_b, n, closing * qa)
+	if qb > 0.0: _knock(b, a, at_a, -n, closing * qb)
+	var to_b := minf(ha * dash_a + hb * RAM_BACK, float(b.def.hp) * RAM_MOST)
+	var to_a := minf(hb * dash_b + ha * RAM_BACK, float(a.def.hp) * RAM_MOST)
+	var was_a := a.hp
+	var was_b := b.hp
+	if to_b > 0.0: _damage(b, to_b, 0.06 * qa, a.id)
+	if to_a > 0.0: _damage(a, to_a, 0.06 * qb, b.id)
+	if qa + qb > 0.0:
+		events.append({ type = "ram", pos = (at_a + at_b) * 0.5, ship = a.id if qa >= qb else b.id, other = b.id if qa >= qb else a.id, damage = was_b - b.hp if qa >= qb else was_a - a.hp })
+	else:
+		events.append({ type = "bump", pos = (at_a + at_b) * 0.5 })
+
+## A ram shoves the other ship along and swings it round the point that was struck.
+func _knock(by: ShipState, s: ShipState, at: Vector2, n: Vector2, force: float) -> void:
+	var weight := minf(1.5, float(by.def.hp) / float(s.def.hp))
+	var push := n * force * 0.7 * weight
+	s.vel += push
+	s.speed = s.speed * 0.6 + push.dot(s.forward())
+	var lever := (at - s.pos).cross(n) / (float(s.def.length) * 0.5)
+	s.spin = clampf(lever * force * 0.12 * weight, -1.4, 1.4)
 
 # --- Guns -------------------------------------------------------------------
 
@@ -242,6 +305,14 @@ func _timers(s: ShipState, dt: float) -> void:
 		s.barrel_cd[i] = maxf(0.0, s.barrel_cd[i] - dt)
 	if s.in_barrel >= 0 and s.carries(s.in_barrel) and s.barrel_cd[s.in_barrel] <= 0.0:
 		_throw(s, s.in_barrel)
+	if s.dash > 0.0:
+		s.dash -= dt
+		if s.dash <= 0.0: # nobody was hit
+			s.dash = 0.0
+			s.shiver = SHIVER
+			events.append({ type = "shiver", ship = s.id })
+	else:
+		s.shiver = maxf(0.0, s.shiver - dt)
 	if s.ability_time > 0.0:
 		s.ability_time = maxf(0.0, s.ability_time - dt)
 		if s.def.ability == "repair_crew":
@@ -420,7 +491,17 @@ func throw_landing(s: ShipState, kind: int, aim: Vector2) -> Vector2:
 		aim = t.pos + t.vel * throw_time(t.pos.distance_to(s.pos))
 	return _within(s, aim, THROW_MIN, far)
 
+## About how far Ramming Speed carries the ship if it holds its course.
+func dash_reach(s: ShipState) -> float:
+	return top_speed(s, true) * float(BARRELS[Barrel.RAM].life) * 0.85
+
 func _throw(s: ShipState, kind: int) -> void:
+	if kind == Barrel.RAM:
+		s.dash = BARRELS[kind].life
+		s.shiver = 0.0
+		s.barrel_cd[kind] = BARRELS[kind].cd
+		events.append({ type = "dash", ship = s.id })
+		return
 	var at := throw_landing(s, kind, s.in_throw)
 	if at == Vector2.INF:
 		return

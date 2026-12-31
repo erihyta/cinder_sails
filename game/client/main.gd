@@ -94,7 +94,7 @@ func _ready() -> void:
 	hud.setup(self)
 	hud.toast("W / S set sail   ·   A / D steer")
 	hud.toast("Your guns fire by themselves   ·   Click a ship to pick the target")
-	hud.toast("Number keys throw barrels: hold to aim, tap for a quick throw   ·   Choose them in port")
+	hud.toast("Number keys use your skills: hold to aim, tap for a quick throw   ·   Choose them in port")
 
 # --- Per frame --------------------------------------------------------------
 
@@ -307,10 +307,26 @@ func _drain_events() -> void:
 					Fx.play("blast", _on_sea(e.pos, 1.0), float(e.radius) * 0.28)
 					if e.water: _ring(e.pos, float(e.radius) * 1.5, 3.4)
 					rig.shake(0.35)
-			"ram", "ground":
+			"ram":
 				if near:
-					Fx.play("hit", _on_sea(e.pos, 1.0), 1.4)
-					if e.type == "ram" or e.ship == player.id: rig.shake(0.35)
+					var hard := clampf(float(e.damage) / 250.0, 0.2, 1.0)
+					Fx.play("hit", _on_sea(e.pos, 1.5), 1.6 + hard * 2.0)
+					Fx.play("splash", _on_sea(e.pos), 1.6 + hard * 1.6)
+					_ring(e.pos, 7.0 + hard * 8.0, 2.8)
+					if player.id in [e.ship, e.other]: rig.shake(0.3 + hard * 0.5)
+				if e.ship == player.id: hud.toast("Rammed the %s   %d damage" % [sim.ships[e.other].def.name, roundi(e.damage)])
+				elif e.other == player.id: hud.toast("Rammed by the %s   %d damage" % [sim.ships[e.ship].def.name, roundi(e.damage)])
+			"dash":
+				if near and sim.ships.has(e.ship):
+					var at: Vector2 = sim.ships[e.ship].pos
+					Fx.play("splash", _on_sea(at), 2.4)
+					_ring(at, 12.0, 2.4)
+			"shiver":
+				if e.ship == player.id: hud.toast("Missed! The sails shiver")
+			"bump", "ground":
+				if near:
+					Fx.play("hit", _on_sea(e.pos, 1.0), 1.2)
+					if e.type == "bump" or e.ship == player.id: rig.shake(0.2)
 				if e.type == "ground" and e.ship == player.id: hud.toast("Aground! Steer for deeper water.")
 			"ability":
 				if near and sim.ships.has(e.ship):

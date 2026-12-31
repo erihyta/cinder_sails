@@ -302,6 +302,74 @@ func _init() -> void:
 		w.events.clear()
 	check(threw.values().min() >= 1, "NPCs throw all four kinds when it fits %s" % [threw.values()])
 
+	# Ramming. `me` sails at `speed` along +x into a ship lying `turn` radians across.
+	var ram := func(me: String, it: String, speed: float, turn: float, dash: bool, off := Vector2.ZERO) -> Dictionary:
+		var q := SimWorld.new()
+		q.map.heights.fill(-10.0)
+		q.wind_to = 0.0
+		var x := q.add_ship(me, ShipState.Faction.PLAYER, Vector2.ZERO, 0.0, false)
+		var y := q.add_ship(it, ShipState.Faction.PIRATE, Vector2(30, 0) + off, turn, false)
+		x.speed = speed; x.vel = Vector2(speed, 0); x.in_sail = 3
+		if dash:
+			x.barrels = [4, 0, 1, 2, 3] as Array[int]; x.in_barrel = 4
+			y.pos.x = 55.0
+		var turned := y.heading
+		var hits := 0
+		for i in 120:
+			q.step()
+			for e in q.events: hits += int(e.type == "ram")
+			q.events.clear()
+		return { given = float(y.def.hp) - y.hp, taken = float(x.def.hp) - x.hp, share = 1.0 - y.hp / float(y.def.hp), turned = absf(angle_difference(turned, y.heading)), moved = y.pos.x, hits = hits, dash = x.dash, shiver = x.shiver, speed = x.speed }
+	var side: Dictionary = ram.call("wayfarer", "wayfarer", 10.0, PI / 2.0, false)
+	check(side.given > 40.0 and side.given < 160.0 and side.taken < side.given * 0.75 and side.taken > 0.0, "a ram into the side: %.0f given, %.0f taken" % [side.given, side.taken])
+	check(side.moved > 32.0, "it shoves the other ship along (to %.0f m)" % side.moved)
+	var slow: Dictionary = ram.call("wayfarer", "wayfarer", 4.0, PI / 2.0, false)
+	check(slow.given < side.given * 0.8, "slower does less (%.0f)" % slow.given)
+	var brush: Dictionary = ram.call("wayfarer", "wayfarer", 10.0, 0.35, false, Vector2(0, 6))
+	check(brush.given < side.given * 0.35, "a glancing touch does little (%.0f)" % brush.given)
+	var aft: Dictionary = ram.call("wayfarer", "wayfarer", 10.0, PI / 2.0, false, Vector2(0, 6))
+	check(aft.turned > 0.25, "struck near an end, the ship is swung round (%.2f rad)" % aft.turned)
+	var rush: Dictionary = ram.call("kestrel", "wayfarer", 12.0, PI / 2.0, true)
+	check(rush.share > 0.3 and rush.share <= 0.61 and rush.shiver == 0.0 and rush.hits == 1, "a scout at Ramming Speed takes %.0f%% of a warship's hull, losing %.0f" % [rush.share * 100.0, rush.taken])
+	var crush: Dictionary = ram.call("valiant", "kestrel", 12.0, PI / 2.0, true)
+	check(crush.share <= 0.61, "no ship dies of one ram (%.0f%%)" % (crush.share * 100.0))
+	w = SimWorld.new()
+	w.map.heights.fill(-10.0)
+	s = w.add_ship("wayfarer", ShipState.Faction.PLAYER, Vector2.ZERO, w.wind_to + PI, false)
+	pal = w.add_ship("wayfarer", ShipState.Faction.MERCHANT, Vector2(300, 0), 0.0, false)
+	s.barrels = [4, 0, 1, 2, 3] as Array[int]; s.in_barrel = 4
+	run(w, 3.0)
+	s.in_barrel = -1
+	check(s.dash > 0.0 and s.speed > float(s.def.speed) * 0.9, "Ramming Speed works against the wind too (%.1f)" % s.speed)
+	run(w, 2.0)
+	check(s.dash == 0.0 and s.shiver > 1.0, "hitting nobody makes the sails shiver")
+	run(w, 3.0)
+	check(s.shiver == 0.0 and s.barrel_cd[4] > 10.0, "for a while")
+	s.pos = Vector2(280, 0); s.heading = 0.0; s.speed = 10.0; s.vel = Vector2(10, 0); s.in_sail = 3
+	pal.pos = Vector2(300, 0); pal.heading = PI / 2.0
+	run(w, 4.0)
+	check(pal.hp == float(pal.def.hp) and s.hp == float(s.def.hp), "friends only bump")
+	# A pirate with the skill lines up, charges, and can be dodged.
+	var struck := { still = 0, dodging = 0 }
+	for how: String in struck:
+		for i in 8:
+			w = SimWorld.new(i)
+			w.map.heights.fill(-10.0)
+			s = w.add_ship("wayfarer", ShipState.Faction.PLAYER, Vector2.ZERO, i * 0.8, false)
+			t = w.add_ship("sandpiper", ShipState.Faction.PIRATE, Vector2(70, 0).rotated(i * 1.7), 0.0, true)
+			w.carry(t, 0, 4); t.slots = 1
+			s.in_sail = 3 if how == "dodging" else 0
+			var hit := false
+			for k in 900:
+				s.hp = s.def.hp; t.hp = t.def.hp
+				if how == "dodging" and t.dash > 0.0: s.in_rudder = 1.0
+				w.step()
+				for e in w.events: hit = hit or e.type == "ram" and e.ship == t.id
+				w.events.clear()
+				if t.shiver > 0.0: break
+			struck[how] += int(hit)
+	check(struck.still >= 5 and struck.dodging < struck.still, "pirates ram: %d of 8 on a still ship, %d of 8 on one that dodges" % [struck.still, struck.dodging])
+
 	# Port side, and the mortar.
 	w = SimWorld.new()
 	s = w.add_ship("wayfarer", ShipState.Faction.PLAYER, open_water(w), 0.0, false)
@@ -327,16 +395,18 @@ func _init() -> void:
 	var fights := 0
 	var aground := 0
 	var thrown := 0
+	var rams := 0
 	for i in 9000:
 		w.step()
 		for e in w.events:
 			if e.type == "cannon": fights += 1
 			if e.type == "ground": aground += 1
 			if e.type == "throw": thrown += 1
+			if e.type == "ram": rams += 1
 		w.events.clear()
 	var bad := false
 	for o: ShipState in w.ships.values():
 		bad = bad or not o.pos.is_finite() or absf(o.pos.x) > 800.0 or absf(o.pos.y) > 800.0
-	check(not bad and w.ships.size() >= 15, "5 min soak: %d ships, %d shots, %d barrels, %d groundings" % [w.ships.size(), fights, thrown, aground])
+	check(not bad and w.ships.size() >= 15, "5 min soak: %d ships, %d shots, %d barrels, %d rams, %d groundings" % [w.ships.size(), fights, thrown, rams, aground])
 	print("%d failed" % fails)
 	quit(1 if fails else 0)

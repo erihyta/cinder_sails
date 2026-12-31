@@ -16,6 +16,8 @@ func wait(t: float) -> void:
 	await create_timer(t).timeout
 
 func snap(name: String) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
 	await RenderingServer.frame_post_draw
 	root.get_texture().get_image().save_png(out.path_join(name + ".png"))
 
@@ -219,7 +221,7 @@ func run() -> void:
 		print("input: Esc opens the menu %s, world waits %s, Esc closes and sails on %s" % [opened, paused, not g.hud.menu_open() and p.pos != stood])
 	if want("barrels"):
 		refit("wayfarer"); place(Vector2(-60, 20), 0.3); p.in_sail = 2; p.speed = 8.0; sky(10.0, 0.0)
-		p.in_guns_free = false; p.slots = 2; p.barrels = [0, 1, 2, 3] as Array[int]
+		p.in_guns_free = false; p.slots = 2; p.barrels = [0, 1, 2, 3, 4] as Array[int]
 		var chaser := foe("resolve", -p.forward() * 46.0, 0.3); chaser.in_sail = 2; chaser.speed = 8.0
 		g.rig.set_view(1.9, 46, 110); await wait(0.6)
 		await point(p.pos - p.forward() * 40.0); await press(KEY_1, true); await snap("barrel_aim")
@@ -237,7 +239,7 @@ func run() -> void:
 		p.in_guns_free = true; chaser.alive = false
 	if want("patches"):
 		refit("valiant"); place(Vector2(-60, 20), 0.3); p.in_sail = 1; p.speed = 4.0; sky(10.0, 0.0)
-		p.slots = 3; p.barrels = [2, 3, 1, 0] as Array[int]; p.hp = float(p.def.hp) * 0.4; p.in_guns_free = false
+		p.slots = 3; p.barrels = [2, 3, 1, 0, 4] as Array[int]; p.hp = float(p.def.hp) * 0.4; p.in_guns_free = false
 		var hunter := foe("resolve", Vector2(14, 52), 0.3); hunter.in_sail = 1; hunter.speed = 4.0
 		g.rig.set_view(0.6 + PI, 50, 125); await wait(0.6)
 		await key(KEY_1, 0.08); await wait(1.6); await snap("repair")
@@ -256,6 +258,25 @@ func run() -> void:
 			await click_ui(g.hud._throws[0])
 			print("input: touch button throws %s" % (p.barrel_cd[2] > 0.0))
 		p.in_guns_free = true; hunter.alive = false; g.sim.zones.clear()
+	if want("ram"):
+		refit("tempest"); place(Vector2(-60, 20), 0.3); p.in_sail = 3; p.speed = 11.0; sky(10.0, 0.0)
+		p.barrels = [4, 0, 1, 2, 3] as Array[int]; p.in_guns_free = false
+		var prey := foe("resolve", p.forward() * 62.0, 0.3 + PI / 2.0)
+		g.rig.set_view(1.2, 48, 120); await wait(0.4)
+		await press(KEY_1, true); await snap("ram_aim")
+		var poised: bool = p.dash == 0.0 and g.aiming_barrel == 4
+		var up := InputEventKey.new(); up.physical_keycode = KEY_1; up.keycode = KEY_1; up.pressed = false
+		Input.parse_input_event(up); await wait(0.6); await snap("ram_dash")
+		var going := p.dash > 0.0
+		for i in 80:
+			if prey.hp < float(prey.def.hp): break
+			await wait(0.05)
+		await wait(0.1); await snap("ram_hit")
+		print("input: hold 1 shows the lane %s, letting go charges %s, rams %s (%d damage)" % [poised, going, prey.hp < float(prey.def.hp), float(prey.def.hp) - prey.hp])
+		prey.alive = false
+		place(Vector2(-60, 20), 0.3); p.barrel_cd[4] = 0.0; await key(KEY_1, 0.08); await wait(4.6); await snap("ram_miss")
+		print("input: a tap charges at once, a miss shivers %s" % (p.shiver > 0.0))
+		p.in_guns_free = true
 	if want("admin"):
 		var gold: int = p.gold
 		var xp: int = p.xp

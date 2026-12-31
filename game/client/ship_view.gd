@@ -108,6 +108,7 @@ func update(alpha: float, delta: float, wind_to: float, night: float, detail: bo
 	# Sails.
 	var want: float = [0.0, 0.42, 0.72, 1.0][clampi(state.in_sail, 0, 3)] if state.alive else 0.0
 	_set_amount = lerpf(_set_amount, want, 1.0 - exp(-2.2 * delta))
+	var shake := sin(ocean.time * 23.0) * 0.22 if state.shiver > 0.0 and state.alive else 0.0
 	var lee := signf(sin(off)) if absf(sin(off)) > 0.05 else 1.0
 	for i in model.masts.size():
 		var target: float
@@ -117,7 +118,7 @@ func update(alpha: float, delta: float, wind_to: float, night: float, detail: bo
 			target = -lee * lerpf(1.05, 0.12, clampf(absf(off) / 2.4, 0.0, 1.0))
 		model.masts[i].rotation.y = lerp_angle(model.masts[i].rotation.y, target, 1.0 - exp(-1.8 * delta))
 	for sail in model.sails:
-		sail.set_instance_shader_parameter("set_amount", maxf(_set_amount, 0.06))
+		sail.set_instance_shader_parameter("set_amount", clampf(_set_amount + shake, 0.06, 1.0))
 		sail.set_instance_shader_parameter("billow", lee)
 		sail.set_instance_shader_parameter("damage", 1.0 - state.sail_hp)
 	model.flag.rotation.y = -off + PI

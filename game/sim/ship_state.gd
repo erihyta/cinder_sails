@@ -39,10 +39,13 @@ var sail_hp := 1.0 ## 0..1
 var gun_clock := 0.0 ## seconds of loading done; runs double under Rapid Fire
 var ready_at: Array = [[], []] ## per side (0 port, 1 starboard), per gun stern to bow: gun_clock when loaded
 var ability_cd := 0.0
-var barrels: Array[int] = [0, 1, 2, 3] ## every kind in the captain's order; the first `slots` are aboard
+var barrels: Array[int] = [0, 1, 2, 3, 4] ## every kind in the captain's order; the first `slots` are aboard
 var slots := 0
-var barrel_cd: Array[float] = [0.0, 0.0, 0.0, 0.0] ## per entry of SimWorld.BARRELS
+var barrel_cd: Array[float] = [0.0, 0.0, 0.0, 0.0, 0.0] ## per entry of SimWorld.BARRELS
 var mending := false ## lies in a friendly repair patch
+var dash := 0.0 ## seconds of Ramming Speed left
+var shiver := 0.0 ## seconds the sails shiver after a dash that hit nobody
+var spin := 0.0 ## radians a second a ram still turns the ship
 var burn := 0.0 ## seconds the ship still burns
 var burn_rate := 0.0 ## hull lost a second meanwhile
 var burn_by := 0
@@ -65,6 +68,7 @@ var ai_target := 0
 var ai_think := 0.0
 var ai_side := 1.0
 var ai_seen := Vector2.ZERO ## where the target was last in sight
+var ai_ram := 0.0 ## seconds left to line up a ram
 var ai_lost := 0.0 ## seconds since then
 
 func setup(ship_id: String) -> void:
@@ -80,6 +84,9 @@ func setup(ship_id: String) -> void:
 	slots = slots_for_tier(def.tier)
 	barrel_cd.fill(0.0)
 	mending = false
+	dash = 0.0
+	shiver = 0.0
+	spin = 0.0
 	burn = 0.0
 	ability_time = 0.0
 	alive = true

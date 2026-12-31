@@ -47,9 +47,10 @@ func update(sim: SimWorld, p: ShipState, views: Dictionary, zoom: float, cursor:
 	for m: ShaderMaterial in [_flat, _round]:
 		m.set_shader_parameter("width", clampf(zoom * 0.0042, 0.16, 0.7))
 	var view: ShipView = views[p.id]
-	_range_shown = move_toward(_range_shown, 1.0 if guns or barrel >= 0 else 0.0, get_process_delta_time() * 6.0)
+	var thrown := barrel >= 0 and barrel != SimWorld.Barrel.RAM
+	_range_shown = move_toward(_range_shown, 1.0 if guns or thrown else 0.0, get_process_delta_time() * 6.0)
 	if guns: _range_at = p.def.range
-	elif barrel >= 0: _range_at = sim.throw_range(p)
+	elif thrown: _range_at = sim.throw_range(p)
 	if _range_shown > 0.0:
 		_show(_range, view.flat_pos, Vector2.RIGHT, Vector2(_range_at, 0.0), Color(RIM, 0.60 * _range_shown), 0.24)
 	for i in 2:
@@ -61,7 +62,11 @@ func update(sim: SimWorld, p: ShipState, views: Dictionary, zoom: float, cursor:
 	if views.has(p.in_target) and sim.can_see(p, views[p.in_target].state): # a wider ring, so it reads together with the gold outline
 		var v: ShipView = views[p.in_target]
 		_show(_picked, v.flat_pos, v.state.forward(), Vector2(float(v.state.def.length) * 0.42, float(v.state.def.beam) * 0.5 + 4.0), FIRE, 0.0)
-	if barrel >= 0:
+	if barrel == SimWorld.Barrel.RAM: # the lane ahead
+		var half := sim.dash_reach(p) * 0.5
+		var fwd := Vector2.from_angle(-view.rotation.y)
+		_show(_mortar, view.flat_pos + fwd * (float(p.def.length) * 0.5 + half), fwd, Vector2(half, float(p.def.beam) * 0.5 + 1.0), Color(FIRE, 0.95) if p.barrel_cd[barrel] <= 0.0 else Color(PALE, 0.45), 0.22)
+	elif barrel >= 0:
 		var b: Dictionary = SimWorld.BARRELS[barrel]
 		_show(_mortar, sim.throw_landing(p, barrel, cursor), Vector2.RIGHT, Vector2(0.0, b.radius), Color(barrel_paint(barrel), 0.95) if p.barrel_cd[barrel] <= 0.0 else Color(PALE, 0.45), 0.22)
 	elif mortar:
@@ -70,7 +75,7 @@ func update(sim: SimWorld, p: ShipState, views: Dictionary, zoom: float, cursor:
 			_show(_mortar, at, Vector2.RIGHT, Vector2(0.0, p.def.mortar.radius), Color(FIRE, 0.95) if p.ability_cd <= 0.0 else Color(PALE, 0.45), 0.22)
 
 static func barrel_paint(kind: int) -> Color:
-	return [FIRE, FIRE, MEND, PALE][kind]
+	return [FIRE, FIRE, MEND, PALE, FIRE][kind]
 
 func _show(n: MeshInstance3D, at: Vector2, dir: Vector2, size: Vector2, paint: Color, fill: float) -> void:
 	n.visible = true

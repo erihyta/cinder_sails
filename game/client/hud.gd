@@ -14,12 +14,13 @@ const RED := Color(0.90, 0.33, 0.25)
 const GREEN := Color(0.45, 0.78, 0.45)
 const ABILITY_NAMES := { press_sail = "Press Sail", rapid_fire = "Rapid Fire", repair_crew = "Repair Crew", brace = "Brace", mortar = "Mortar" }
 
-const BARREL_SHORT: Array[String] = ["Blast", "Fire", "Repair", "Fog"]
+const BARREL_SHORT: Array[String] = ["Blast", "Fire", "Repair", "Fog", "Ram"]
 const BARREL_ABOUT: Array[String] = [
 	"Blows up where it lands: heavy damage, shoves ships and clears fog.",
 	"Burning patch that drifts downwind. Hurts everyone, you too.",
 	"Patch that mends you and your friends while inside, and puts out fire.",
-	"Nobody can aim into it, out of it or through it, except from close by."]
+	"Nobody can aim into it, out of it or through it, except from close by.",
+	"Four seconds of half as much speed again, with little rudder. A ram with it does double damage; hit nobody and your sails shiver."]
 
 var game: Node3D
 var _map_tex: ImageTexture
@@ -182,6 +183,9 @@ func _wind_rose(c: Vector2, r: float) -> void:
 	var sky := "Storm" if game.sim.storm > 0.5 else ("Squalls" if game.sim.storm > 0.1 else "Fair")
 	_text(c + Vector2(0, r + 80), "%02d:%02d   ·   %s" % [int(hour), int(fmod(hour, 1.0) * 6.0) * 10, sky], 17, DIM, MEDIUM, 0.5)
 
+static func skill_name(kind: int) -> String:
+	return SimWorld.BARRELS[kind].name + ("" if kind == SimWorld.Barrel.RAM else " barrel")
+
 func _gunnery(c: Vector2) -> void:
 	var p: ShipState = game.player
 	_card(Rect2(c - Vector2(300, 118), Vector2(600, 174)))
@@ -192,7 +196,7 @@ func _gunnery(c: Vector2) -> void:
 		var at := c + Vector2((i - (carried.size() - 1) * 0.5) * 194.0, -92)
 		var wait := p.barrel_cd[carried[i]]
 		var held: bool = game.aiming_barrel == carried[i]
-		_text(at, "%s barrel  %s" % [b.name, "[%d]" % (i + 1) if wait <= 0.0 else "%.0fs" % ceilf(wait)], 17, PAPER if held else (GOLD if wait <= 0.0 else DIM), BOLD, 0.5)
+		_text(at, "%s  %s" % [skill_name(carried[i]), "[%d]" % (i + 1) if wait <= 0.0 else "%.0fs" % ceilf(wait)], 17, GREEN if carried[i] == SimWorld.Barrel.RAM and p.dash > 0.0 else PAPER if held else (GOLD if wait <= 0.0 else DIM), BOLD, 0.5)
 		_bar(Rect2(at + Vector2(-88, 8), Vector2(176, 5)), 1.0 - wait / float(b.cd), GOLD if wait <= 0.0 else Color(0.70, 0.56, 0.32))
 	for side in 2:
 		var way := side * 2.0 - 1.0
@@ -219,7 +223,7 @@ func _gunnery(c: Vector2) -> void:
 		var r := Rect2(c.x - w * 0.5, c.y + 13 - i * 19, w, 15)
 		draw_rect(r, Color(0.94, 0.89, 0.76) if set_ else Color(0, 0, 0, 0.40))
 		draw_line(r.position, r.position + Vector2(w, 0), LINE, 2.0)
-	_text(Vector2(c.x, c.y + 46), ["Furled", "Quarter sail", "Half sail", "Full sail"][p.in_sail], 16, PAPER, BOLD, 0.5)
+	_text(Vector2(c.x, c.y + 46), ["Furled", "Quarter sail", "Half sail", "Full sail"][p.in_sail] if p.shiver <= 0.0 else "Sails shiver", 16, PAPER if p.shiver <= 0.0 else RED.lightened(0.25), BOLD, 0.5)
 
 func _minimap(r: Rect2) -> void:
 	_card(r.grow(6.0))
@@ -422,7 +426,7 @@ func _fill_port() -> void:
 		_button(grid, "Sell 5", p.cargo.get(g, 0) > 0, func() -> void: sim.trade(p, g, -5))
 		_button(grid, "Sell all", p.cargo.get(g, 0) > 0, func() -> void: sim.trade(p, g, -9999))
 
-	_label(_body, "Barrels", 23, GOLD)
+	_label(_body, "Skills", 23, GOLD)
 	var racks := GridContainer.new()
 	racks.columns = SimWorld.BARRELS.size() + 1
 	racks.add_theme_constant_override("h_separation", 12)
