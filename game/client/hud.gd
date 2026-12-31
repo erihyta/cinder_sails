@@ -167,15 +167,19 @@ func _gunnery(c: Vector2) -> void:
 		facing = game.sim.side_towards(p, game.cursor)
 		if not game.sim.bears(p, facing, game.cursor): facing = 0.0
 	for side in 2:
-		var left: float = p.reload_port if side == 0 else p.reload_starboard
-		var ready := 1.0 - left / float(p.def.reload)
-		var x := c.x - 282 if side == 0 else c.x + 106
-		_text(Vector2(x + 88, c.y - 18), ("PORT" if side == 0 else "STARBOARD") + ("  [E]" if facing == side * 2.0 - 1.0 else ""), 17, PAPER if left <= 0.0 else DIM, BOLD, 0.5)
+		var way := side * 2.0 - 1.0
 		var n: int = p.def.guns
+		var ready := p.loaded(way)
+		var x := c.x - 282 if side == 0 else c.x + 106
+		_text(Vector2(x + 88, c.y - 18), ("PORT" if side == 0 else "STARBOARD") + ("  [E]" if facing == way else ""), 17, PAPER if ready == n else DIM, BOLD, 0.5)
+		# One cell a gun, stern on the left; each fills as it loads.
 		var step := 176.0 / n
 		for i in n:
-			var lit := float(i) / n < ready
-			draw_rect(Rect2(x + i * step + 1.0, c.y - 8, maxf(2.0, step - 3.0), 16), (GOLD if left <= 0.0 else Color(0.70, 0.56, 0.32)) if lit else Color(0, 0, 0, 0.45))
+			var done := 1.0 - p.reload_left(way, i) / float(p.def.reload)
+			var cell := Rect2(x + i * step + 1.0, c.y - 8, maxf(2.0, step - 3.0), 16)
+			draw_rect(cell, Color(0, 0, 0, 0.45))
+			var tall := cell.size.y * clampf(done, 0.0, 1.0)
+			draw_rect(Rect2(cell.position.x, cell.end.y - tall, cell.size.x, tall), GOLD if done >= 1.0 else Color(0.70, 0.56, 0.32))
 	_text(Vector2(c.x - 194, c.y + 34), "%s shot  [R]" % ("Round" if p.in_ammo == ShipState.Ammo.ROUND else "Chain"), 17, PAPER, MEDIUM, 0.5)
 	var ready_ab := p.ability_cd <= 0.0
 	var label: String = ABILITY_NAMES[p.def.ability]

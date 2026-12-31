@@ -12,6 +12,9 @@ const BALL_SPEED := 58.0
 const BALL_ARC := 0.06 ## peak of the arc, as a share of the distance
 const MORTAR_SPEED := 42.0
 const TRAVERSE := 0.6 ## how far guns swing fore and aft of the beam, radians
+const BATTERY := 0.62 ## length of the gun deck, as a share of the ship
+const CREW := 0.12 ## how much faster or slower a gun may load each time
+const SPREAD := 0.5 ## length of the line a broadside lands on, as a share of the gun deck
 const SAFE_RADIUS := 85.0
 const CELL := 32.0 ## size of the squares that sort ships for hit checks
 const PIRATES := 11
@@ -203,8 +206,7 @@ func _collide_ships() -> void:
 
 func _timers(s: ShipState, dt: float) -> void:
 	var rapid := 2.0 if s.ability_time > 0.0 and s.def.ability == "rapid_fire" else 1.0
-	s.reload_port = maxf(0.0, s.reload_port - dt * rapid)
-	s.reload_starboard = maxf(0.0, s.reload_starboard - dt * rapid)
+	s.gun_clock += dt * rapid
 	s.ability_cd = maxf(0.0, s.ability_cd - dt)
 	s.since_hit += dt
 	if s.ability_time > 0.0:
@@ -222,16 +224,20 @@ func _timers(s: ShipState, dt: float) -> void:
 			s.ability_cd = ABILITY_CD[s.def.ability]
 			events.append({ type = "ability", ship = s.id, ability = s.def.ability })
 
+## Firing is per gun: while a side's fire input is on, every gun that is loaded and
+## bears goes off, the rest wait. One tick of input is a broadside, holding it is fire
+## at will. A client only ever sends "firing" and an aim point, never single shots.
 func _guns(s: ShipState) -> void:
-	if s.in_fire_port and s.reload_port <= 0.0:
-		s.reload_port = s.def.reload
-		_queue_broadside(s, -1.0)
-	if s.in_fire_starboard and s.reload_starboard <= 0.0:
-		s.reload_starboard = s.def.reload
-		_queue_broadside(s, 1.0)
+	if s.in_fire_port:
+		_fire_side(s, -1.0)
+	if s.in_fire_starboard:
+		_fire_side(s, 1.0)
 
-func _queue_broadside(s: ShipState, side: float) -> void:
-	var n := int(s.def.guns)
+func _fire_side(s: ShipState, side: float) -> void:
+	var ready: Array = s.ready_at[int(side > 0.0)]
+	var n := ready.size()
+	if s.loaded(side) == 0:
+		return
 	var aim := s.in_aim
 	var target := 0
 	if aim == Vector2.INF:
@@ -240,8 +246,19 @@ func _queue_broadside(s: ShipState, side: float) -> void:
 		if t != null:
 			target = t.id
 			aim = auto_aim(s, t)
+	var wait := 0.0
 	for i in n:
-		_queue.append({ t = i * minf(0.07, 0.8 / n) + rng.randf() * 0.03, ship = s.id, side = side, along = (float(i) + 0.5) / n - 0.5, aim = aim, target = target, ammo = s.in_ammo })
+		if float(ready[i]) > s.gun_clock or not gun_bears(s, side, gun_place(s, i), aim):
+			continue
+		var t := wait + rng.randf() * 0.03
+		wait += minf(0.07, 0.8 / n) # guns that go together roll along the side
+		# No two crews load alike, so fire at will soon turns from volleys into steady fire.
+		ready[i] = s.gun_clock + t + float(s.def.reload) * rng.randf_range(1.0 - CREW, 1.0 + CREW)
+		_queue.append({ t = t, ship = s.id, side = side, along = gun_place(s, i), aim = aim, target = target, ammo = s.in_ammo })
+
+## Where a gun stands along its side, -0.5 stern .. 0.5 bow.
+func gun_place(s: ShipState, gun: int) -> float:
+	return (gun + 0.5) / float(s.def.guns) - 0.5
 
 ## The enemy this side would shoot at by itself: the nearest one in range and arc.
 func auto_target(s: ShipState, side: float) -> ShipState:
@@ -264,22 +281,30 @@ func auto_aim(s: ShipState, t: ShipState) -> Vector2:
 		return t.pos
 	return t.pos + (t.vel - s.vel * 0.3) * (t.pos.distance_to(s.pos) / BALL_SPEED)
 
-## How a side lies on an aim point: x = angle off the beam, y = distance. The guns
-## only swing so far and shoot so far.
-func _lay(s: ShipState, side: float, aim: Vector2) -> Vector2:
-	var to := aim - s.pos
-	return Vector2(clampf((s.starboard() * side).angle_to(to), -TRAVERSE, TRAVERSE), clampf(to.length(), 14.0, s.def.range))
+## How one gun lies on an aim point: x = angle off the beam, y = distance. Each gun
+## aims for itself. They close in on the point only part way, so a broadside lands as
+## a short line and not all on one plank.
+func _lay(s: ShipState, side: float, along: float, aim: Vector2) -> Vector2:
+	var to := aim + s.forward() * along * float(s.def.length) * BATTERY * SPREAD - _muzzle(s, side, along)
+	return Vector2((s.starboard() * side).angle_to(to), clampf(to.length(), 14.0, s.def.range))
 
 ## Which side faces this point: -1 port, 1 starboard.
 func side_towards(s: ShipState, aim: Vector2) -> float:
 	return 1.0 if s.starboard().dot(aim - s.pos) > 0.0 else -1.0
 
-## Whether that side can swing far enough to fire at this point.
+## Whether this gun can swing far enough to fire at this point.
+func gun_bears(s: ShipState, side: float, along: float, aim: Vector2) -> bool:
+	return absf(_lay(s, side, along, aim).x) <= TRAVERSE
+
+## Whether any gun on that side can.
 func bears(s: ShipState, side: float, aim: Vector2) -> bool:
-	return absf((s.starboard() * side).angle_to(aim - s.pos)) <= TRAVERSE
+	for i in int(s.def.guns):
+		if gun_bears(s, side, gun_place(s, i), aim):
+			return true
+	return false
 
 func _muzzle(s: ShipState, side: float, along: float) -> Vector2:
-	return s.pos + s.forward() * along * float(s.def.length) * 0.62 + s.starboard() * side * float(s.def.beam) * 0.5
+	return s.pos + s.forward() * along * float(s.def.length) * BATTERY + s.starboard() * side * float(s.def.beam) * 0.5
 
 func _muzzle_height(s: ShipState) -> float:
 	return 1.4 + float(s.def.length) * 0.05
@@ -289,9 +314,9 @@ func _muzzle_height(s: ShipState) -> float:
 ## `end` is the share of the flight before it hits a ship or land.
 func predict(s: ShipState, side: float, aim: Vector2, along: float) -> Dictionary:
 	var beam := s.starboard() * side
-	var lay := _lay(s, side, aim)
-	var clear := bears(s, side, aim)
-	var shot := { from = _muzzle(s, side, along), dir = beam.rotated(lay.x) if clear else (aim - s.pos).normalized(), dist = lay.y, h0 = _muzzle_height(s), end = 1.0, ship = 0 }
+	var lay := _lay(s, side, along, aim)
+	var clear := absf(lay.x) <= TRAVERSE
+	var shot := { from = _muzzle(s, side, along), dir = beam.rotated(lay.x), clear = clear, dist = lay.y, h0 = _muzzle_height(s), end = 1.0, ship = 0 }
 	if not clear:
 		return shot
 	var near: Array[ShipState] = []
@@ -325,8 +350,10 @@ func _fire_queue(dt: float) -> void:
 		var target: ShipState = ships.get(q.target)
 		if target != null and target.alive and not s.ai:
 			q.aim = auto_aim(s, target) # each gun of the roll is laid as it fires
-		var lay := _lay(s, q.side, q.aim)
-		var dir := beam.rotated(lay.x + rng.randfn(0.0, 0.022))
+		elif target == null and s.in_aim != Vector2.INF and (s.in_fire_starboard if q.side > 0.0 else s.in_fire_port):
+			q.aim = s.in_aim # fire at will follows the cursor
+		var lay := _lay(s, q.side, q.along, q.aim)
+		var dir := beam.rotated(clampf(lay.x, -TRAVERSE, TRAVERSE) + rng.randfn(0.0, 0.022))
 		var dist := clampf(lay.y * rng.randf_range(0.94, 1.06), 14.0, s.def.range)
 		var height := _muzzle_height(s)
 		_shoot(s, from, dir, dist, BALL_SPEED, height, dist * BALL_ARC, s.def.ball, 0.0, int(q.ammo))

@@ -16,7 +16,10 @@ Ship-to-ship checks are pairwise, so add a spatial grid before going past about 
 ## Not built yet: networking
 
 1. Run `SimWorld` in a headless Godot process; accept `in_*` over ENet (UDP), which desktop and phones both support.
+   Input is state, not commands: each packet carries the current sail, rudder, "firing port / starboard" and, only while aiming, the aim point (angle and distance, 3 bytes). A lost packet is repaired by the next one. One-off presses (a broadside, an ability) are sent as a counter that goes up, so they cannot get lost either.
 2. Send snapshots about 10-15 times a second: id, position, heading, speed, sail, HP, only for ships near the player, plus events.
 3. Clients interpolate other ships and predict their own with the same `_move`.
-4. Port actions (`trade`, `repair`, `buy_ship`) already validate everything in the sim; they become server calls.
+4. Guns: the server alone runs reloads, aim and hits. For each gun that fires it sends one 6-byte record (ship, side and gun, direction, distance), all records of a tick in one packet, only to players near enough to see it. Clients fly the ball themselves with the formula in `_move_shots`, since nothing changes a ball after it is fired. Hits and splashes come from the server.
+   Fire at will costs the same as broadsides, because the number of shots is the same: 100 tier 3 ships firing both sides are about 300 shots/s, or 1.8 kB/s to a player who can see all of them.
+5. Port actions (`trade`, `repair`, `buy_ship`) already validate everything in the sim; they become server calls.
    The save file is local and trusts the player, so it has to move to the server too.

@@ -137,12 +137,12 @@ func _read_input() -> void:
 		_auto_fire()
 	if fire_port or _taps.has("port"): player.in_fire_port = true
 	if fire_starboard or _taps.has("starboard"): player.in_fire_starboard = true
-	# Aimed fire at the cursor, by the side that faces it: hold E to see the paths and
-	# let go to fire, or shoot straight away with the left button. Blind spots hold fire.
+	# Aimed fire at the cursor, by the side that faces it. Hold E to see the paths, let go
+	# for a broadside. With E held, holding the left button fires each gun as it loads.
 	if not touch:
 		aiming_guns = Input.is_action_pressed("aim") and player.alive
 		if aiming_guns and not was_aiming: _aim_spent = false
-		var click := Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and get_viewport().gui_get_hovered_control() == null
+		var click := aiming_guns and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and get_viewport().gui_get_hovered_control() == null
 		if click: _aim_spent = true
 		if was_aiming and not aiming_guns and not _aim_spent: _taps.aimed = cursor
 		if click or _taps.has("aimed"):

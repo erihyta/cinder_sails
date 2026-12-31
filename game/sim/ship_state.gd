@@ -32,8 +32,8 @@ var in_ammo := Ammo.ROUND
 # Condition
 var hp := 1.0
 var sail_hp := 1.0 ## 0..1
-var reload_port := 0.0
-var reload_starboard := 0.0
+var gun_clock := 0.0 ## seconds of loading done; runs double under Rapid Fire
+var ready_at: Array = [[], []] ## per side (0 port, 1 starboard), per gun stern to bow: gun_clock when loaded
 var ability_cd := 0.0
 var ability_time := 0.0
 var alive := true
@@ -58,8 +58,11 @@ func setup(ship_id: String) -> void:
 	def = ShipCatalog.by_id(ship_id)
 	hp = def.hp
 	sail_hp = 1.0
-	reload_port = 0.0
-	reload_starboard = 0.0
+	gun_clock = 0.0
+	ready_at = [[], []]
+	for guns: Array in ready_at:
+		guns.resize(int(def.guns))
+		guns.fill(0.0)
 	ability_cd = 0.0
 	ability_time = 0.0
 	alive = true
@@ -71,6 +74,16 @@ func forward() -> Vector2:
 ## Starboard is +90 degrees because y points "down" the map (3D +z).
 func starboard() -> Vector2:
 	return Vector2.from_angle(heading + PI / 2.0)
+
+## Seconds until this gun is loaded. `side` is -1 port, 1 starboard, as everywhere.
+func reload_left(side: float, gun: int) -> float:
+	return maxf(0.0, float(ready_at[int(side > 0.0)][gun]) - gun_clock)
+
+func loaded(side: float) -> int:
+	var n := 0
+	for t: float in ready_at[int(side > 0.0)]:
+		n += int(t <= gun_clock)
+	return n
 
 func cargo_used() -> int:
 	var n := 0

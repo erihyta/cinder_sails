@@ -36,6 +36,14 @@ func press(k: Key, down: bool) -> void:
 	Input.parse_input_event(e)
 	await wait(0.25)
 
+func click(hold: float) -> void:
+	for down: bool in [true, false]:
+		var e := InputEventMouseButton.new()
+		e.button_index = MOUSE_BUTTON_LEFT; e.pressed = down
+		e.position = root.get_final_transform() * root.get_mouse_position(); e.global_position = e.position
+		Input.parse_input_event(e)
+		await wait(hold if down else 0.1)
+
 func want(n: String) -> bool:
 	return only.is_empty() or only.has(n)
 
@@ -76,14 +84,22 @@ func run() -> void:
 		await key(KEY_RIGHT, 0.4)
 		await point(p.pos + p.starboard() * 40.0)
 		await press(KEY_E, true)
-		var held_ok: bool = p.reload_starboard == 0.0 and p.reload_port == 0.0 and g.aiming_guns
+		var held_ok: bool = p.loaded(1.0) == int(p.def.guns) and p.loaded(-1.0) == int(p.def.guns) and g.aiming_guns
 		await point(p.pos + p.starboard() * 40.0); await press(KEY_E, false)
-		var fired := p.reload_starboard > 0.0 and p.reload_port == 0.0
+		var fired := p.loaded(1.0) == 0 and p.loaded(-1.0) == int(p.def.guns)
 		await press(KEY_E, true); await point(p.pos + p.forward() * 60.0); await press(KEY_E, false)
-		var blind_ok := p.reload_port == 0.0
+		var blind_ok := p.loaded(-1.0) == int(p.def.guns)
 		await press(KEY_E, true); await point(p.pos - p.starboard() * 40.0); await press(KEY_E, false)
 		print("input: W sail %s, D steer %s, arrows camera %s" % [sail_ok, turn_ok, absf(g.rig.yaw - yaw0) > 0.2])
-		print("input: holding E waits %s, release fires starboard %s, blind spot holds fire %s, other side switches %s" % [held_ok, fired, blind_ok, p.reload_port > 0.0])
+		print("input: holding E waits %s, release fires starboard %s, blind spot holds fire %s, other side switches %s" % [held_ok, fired, blind_ok, p.loaded(-1.0) == 0])
+		p.setup("wayfarer")
+		await point(p.pos + p.starboard() * 40.0); await click(0.3)
+		var idle_ok := p.loaded(1.0) == 4 and p.loaded(-1.0) == 4
+		await press(KEY_E, true); await point(p.pos + p.starboard() * 40.0); await click(0.5)
+		var will_ok := p.loaded(1.0) == 0
+		p.setup("wayfarer"); await press(KEY_E, false)
+		print("input: left button alone holds fire %s, with E fires at will %s, then letting go does not fire again %s" % [idle_ok, will_ok, p.loaded(1.0) == 4])
+		p.in_sail = 2
 		await key(KEY_S, 0.1)
 		print("input: S reefs %s" % (p.in_sail == 1))
 	if want("harbour"):
@@ -118,7 +134,9 @@ func run() -> void:
 		await point(a1.pos); await snap("aim_hit")
 		await point(p.pos + p.starboard() * 60.0 + p.forward() * 30.0); await snap("aim_water")
 		await point(p.pos + p.forward() * 50.0); await snap("aim_blind")
-		await press(KEY_E, false)
+		refit("majesty"); await point(p.pos + p.starboard().rotated(-0.62) * 60.0); await snap("aim_part")
+		await press(KEY_E, false); await wait(0.2); await snap("aim_part_fired")
+		refit("resolve")
 		g.fire_port = true; await wait(0.4); g.fire_port = false; await snap("aim_reload")
 		g.rig.set_view(1.6, 34, 90); await wait(0.6); await snap("aim_low")
 		refit("anvil"); p.ability_cd = 0.0
