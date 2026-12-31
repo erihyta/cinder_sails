@@ -90,7 +90,7 @@ func update(sim: SimWorld, p: ShipState, views: Dictionary, zoom: float, cursor:
 		_show(_range, view.flat_pos, Vector2.RIGHT, Vector2(p.def.range, 0.0), Color(RIM, 0.60 * _range_shown), 0.24)
 	for i in 2:
 		var side := -1.0 if i == 0 else 1.0
-		var loaded := p.loaded(side) * 2 >= int(p.def.guns) # half the side or more
+		var loaded := p.in_guns_free and p.loaded(side) * 2 >= int(p.def.guns) # half the side or more
 		var t := sim.auto_target(p, side)
 		if t != null and views.has(t.id):
 			_show(_targets[i], (views[t.id] as ShipView).flat_pos, t.forward(), Vector2(float(t.def.length) * 0.42, float(t.def.beam) * 0.5 + 2.2), Color(GOLD if loaded else PALE, 1.0 if loaded else 0.45), 0.14)
@@ -104,7 +104,7 @@ func update(sim: SimWorld, p: ShipState, views: Dictionary, zoom: float, cursor:
 		if at != Vector2.INF:
 			_show(_mortar, at, Vector2.RIGHT, Vector2(0.0, p.def.mortar.radius), Color(FIRE, 0.95) if p.ability_cd <= 0.0 else Color(PALE, 0.45), 0.22)
 
-## One ribbon a gun, ending where the ball would. Gold: loaded. Pale: still reloading.
+## One ribbon a gun, ending where the ball would. Gold: loaded. Pale: the volley is not ready yet.
 ## Orange: runs into an enemy. Red: this gun cannot swing that far and will not fire.
 func _draw_paths(sim: SimWorld, p: ShipState, nudge: Vector2, zoom: float, cursor: Vector2) -> void:
 	var side := sim.side_towards(p, cursor)
@@ -125,7 +125,7 @@ func _draw_paths(sim: SimWorld, p: ShipState, nudge: Vector2, zoom: float, curso
 		var shot := sim.predict(p, side, cursor, sim.gun_place(p, gun))
 		var paint := BLIND
 		if shot.clear:
-			paint = Color(PALE, 0.5) if p.reload_left(side, gun) > 0.0 else (FIRE if shot.ship != 0 else GOLD)
+			paint = Color(PALE, 0.5) if p.volley_cd > 0.0 else (FIRE if shot.ship != 0 else GOLD)
 		paint = paint.srgb_to_linear() # instance colours are not converted for us
 		var from: Vector2 = shot.from + nudge
 		shots.append(Vector4(from.x, from.y, (shot.dir as Vector2).angle(), shot.dist))

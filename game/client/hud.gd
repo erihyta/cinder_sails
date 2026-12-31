@@ -23,6 +23,8 @@ var _body: VBoxContainer
 var _prompt: Button
 var _menu: Control
 var _full: CheckButton
+var _admin: Control
+var _purse: Label
 
 func setup(g: Node3D) -> void:
 	game = g
@@ -65,7 +67,7 @@ func port_open() -> bool:
 	return _panel != null and _panel.visible
 
 func menu_open() -> bool:
-	return _menu != null and _menu.visible
+	return _menu != null and (_menu.visible or _admin != null and _admin.visible)
 
 func _process(delta: float) -> void:
 	if game == null:
@@ -171,8 +173,12 @@ func _wind_rose(c: Vector2, r: float) -> void:
 
 func _gunnery(c: Vector2) -> void:
 	var p: ShipState = game.player
-	_card(Rect2(c - Vector2(300, 44), Vector2(600, 100)))
-	var facing := 0.0 # the side E would fire
+	_card(Rect2(c - Vector2(300, 82), Vector2(600, 138)))
+	_text(c + Vector2(-194, -54), "Guns free  [Q]" if p.in_guns_free else "Holding fire  [Q]", 17, PAPER if p.in_guns_free else RED.lightened(0.25), BOLD, 0.5)
+	var aimed := p.volley_cd <= 0.0
+	_text(c + Vector2(194, -54), ("Volley" if game.touch else "Volley  [hold left mouse]") if aimed else "Volley  %.0fs" % ceilf(p.volley_cd), 17, GOLD if aimed else DIM, BOLD, 0.5)
+	_bar(Rect2(c + Vector2(106, -46), Vector2(176, 5)), 1.0 - p.volley_cd / SimWorld.VOLLEY_CD, GOLD if aimed else Color(0.70, 0.56, 0.32))
+	var facing := 0.0 # the side a volley would go off from
 	if game.cursor != Vector2.INF:
 		facing = game.sim.side_towards(p, game.cursor)
 		if not game.sim.bears(p, facing, game.cursor): facing = 0.0
@@ -181,7 +187,7 @@ func _gunnery(c: Vector2) -> void:
 		var n: int = p.def.guns
 		var full := p.loaded(way) == n
 		var x := c.x - 282 if side == 0 else c.x + 106
-		_text(Vector2(x + 88, c.y - 18), ("PORT" if side == 0 else "STARBOARD") + ("  [E]" if facing == way else ""), 17, PAPER if full else DIM, BOLD, 0.5)
+		_text(Vector2(x + 88, c.y - 18), ("PORT" if side == 0 else "STARBOARD") + ("  ◄" if facing == way else ""), 17, PAPER if full else DIM, BOLD, 0.5)
 		# One cell a gun, stern on the left; each fills as it loads.
 		var step := 176.0 / n
 		for i in n:
@@ -264,7 +270,9 @@ func _bake_map(map: WorldMap) -> ImageTexture:
 
 ## Esc closes the port if it is open, otherwise shows or hides the menu.
 func toggle_menu() -> void:
-	if port_open():
+	if _admin != null and _admin.visible:
+		toggle_admin()
+	elif port_open():
 		_panel.visible = false
 	else:
 		_menu.visible = not _menu.visible
@@ -272,37 +280,13 @@ func toggle_menu() -> void:
 			_full.set_pressed_no_signal(game.is_fullscreen())
 
 func _make_menu() -> void:
-	_menu = ColorRect.new() # dims the game and keeps clicks from reaching it
-	(_menu as ColorRect).color = Color(0.0, 0.04, 0.07, 0.55)
-	_menu.visible = false
-	add_child(_menu)
-	_menu.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var middle := CenterContainer.new()
-	_menu.add_child(middle)
-	middle.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var card := PanelContainer.new()
-	card.add_theme_stylebox_override("panel", _panel.get_theme_stylebox("panel"))
-	card.custom_minimum_size = Vector2(520, 0)
-	middle.add_child(card)
-	var rows := VBoxContainer.new()
-	rows.add_theme_constant_override("separation", 16)
-	card.add_child(rows)
-	_label(rows, "Settings", 34, GOLD)
-	var line := HBoxContainer.new()
-	rows.add_child(line)
-	_label(line, "Aiming path", 21, PAPER, true)
-	var pick := OptionButton.new()
-	pick.focus_mode = Control.FOCUS_NONE
-	pick.custom_minimum_size = Vector2(250, 0)
-	for i in AimGuide.LOOKS.size():
-		pick.add_item(AimGuide.LOOKS[i], i)
-	pick.select(game.guide.look)
-	pick.item_selected.connect(func(i: int) -> void:
+	var rows := _dialog("Settings")
+	_menu = rows.get_meta("root")
+	_choice(rows, "Aiming path", AimGuide.LOOKS, game.guide.look, func(i: int) -> void:
 		game.guide.look = i
 		game.save_setting("aim_path", i))
-	line.add_child(pick)
 	if not OS.has_feature("mobile"): # phones are always full screen
-		line = HBoxContainer.new()
+		var line := HBoxContainer.new()
 		rows.add_child(line)
 		_label(line, "Fullscreen", 21, PAPER, true)
 		_full = CheckButton.new()
@@ -313,7 +297,85 @@ func _make_menu() -> void:
 			game.save_setting("fullscreen", on))
 		line.add_child(_full)
 	_button(rows, "Resume  [Esc]", true, toggle_menu, false)
+	if admin_allowed():
+		_button(rows, "Admin panel  [F1]", true, func() -> void:
+			_menu.visible = false
+			toggle_admin(), false)
 	_button(rows, "Save and quit", true, func() -> void: game.quit_game(), false)
+
+## Dims the game, keeps clicks from reaching it, and returns the column to fill.
+func _dialog(title: String) -> VBoxContainer:
+	var shade := ColorRect.new()
+	shade.color = Color(0.0, 0.04, 0.07, 0.55)
+	shade.visible = false
+	add_child(shade)
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var middle := CenterContainer.new()
+	shade.add_child(middle)
+	middle.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", _panel.get_theme_stylebox("panel"))
+	card.custom_minimum_size = Vector2(520, 0)
+	middle.add_child(card)
+	var rows := VBoxContainer.new()
+	rows.add_theme_constant_override("separation", 16)
+	rows.set_meta("root", shade)
+	card.add_child(rows)
+	_label(rows, title, 34, GOLD)
+	return rows
+
+# --- Admin ------------------------------------------------------------------
+
+## Runs from the editor and debug builds have the panel; a released game does not.
+func admin_allowed() -> bool:
+	return OS.is_debug_build()
+
+func toggle_admin() -> void:
+	if not admin_allowed() or _menu.visible:
+		return
+	if _admin == null:
+		_make_admin()
+	_admin.visible = not _admin.visible
+	_count_purse()
+	if not _admin.visible and port_open():
+		_fill_port() # what is affordable may have changed
+
+func _make_admin() -> void:
+	var rows := _dialog("Admin panel")
+	_admin = rows.get_meta("root")
+	_purse = Label.new()
+	_purse.add_theme_font_size_override("font_size", 21)
+	rows.add_child(_purse)
+	for kind: String in ["Gold", "XP"]:
+		var line := HBoxContainer.new()
+		line.add_theme_constant_override("separation", 8)
+		rows.add_child(line)
+		_label(line, kind, 21, PAPER, true)
+		for n: int in ([-1000, 100, 1000, 10000] if kind == "Gold" else [-100, 100, 500, 5000]):
+			_button(line, "%+d" % n, true, _give.bind(n if kind == "Gold" else 0, n if kind == "XP" else 0), false)
+	_button(rows, "Close  [F1]", true, toggle_admin, false)
+
+func _give(gold: int, xp: int) -> void:
+	game.sim.grant(game.player, gold, xp)
+	game._save_captain()
+	_count_purse()
+
+func _count_purse() -> void:
+	var p: ShipState = game.player
+	_purse.text = "%d gold   ·   %d XP   ·   captain tier %d" % [p.gold, p.xp, ShipCatalog.tier_for_xp(p.xp)]
+
+func _choice(rows: Control, text: String, items: Array, now: int, picked: Callable) -> void:
+	var line := HBoxContainer.new()
+	rows.add_child(line)
+	_label(line, text, 21, PAPER, true)
+	var pick := OptionButton.new()
+	pick.focus_mode = Control.FOCUS_NONE
+	pick.custom_minimum_size = Vector2(250, 0)
+	for i in items.size():
+		pick.add_item(items[i], i)
+	pick.select(now)
+	pick.item_selected.connect(picked)
+	line.add_child(pick)
 
 # --- Port screen ------------------------------------------------------------
 
@@ -443,7 +505,8 @@ func _touch_controls() -> void:
 	add.call("►", Vector2(148, -124), bl, func() -> void: game.steer = 1.0, func() -> void: game.steer = 0.0)
 	add.call("Sail +", Vector2(24, -228), bl, func() -> void: game.change_sail(1))
 	add.call("Sail −", Vector2(148, -228), bl, func() -> void: game.change_sail(-1))
-	add.call("FIRE", Vector2(-136, -124), br, func() -> void: game.fire_auto = true, func() -> void: game.fire_auto = false)
+	add.call("VOLLEY", Vector2(-136, -124), br, func() -> void: game.volley = true)
 	add.call("Ability", Vector2(-260, -124), br, func() -> void: game.ability = true, func() -> void: game.ability = false)
 	add.call("Ammo", Vector2(-136, -228), br, func() -> void: game.toggle_ammo())
+	add.call("Guns", Vector2(-384, -124), br, func() -> void: game.toggle_guns())
 	add.call("Menu", Vector2(-260, -228), br, toggle_menu)
