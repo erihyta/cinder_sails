@@ -7,7 +7,8 @@ const PAINT := {
 	ShipState.Faction.PLAYER: { canvas = Color(0.95, 0.91, 0.80), flag = Color(0.16, 0.42, 0.78), device = Color(0.10, 0.27, 0.52, 0.9), index = 0 },
 	ShipState.Faction.MERCHANT: { canvas = Color(0.88, 0.80, 0.60), flag = Color(0.90, 0.72, 0.20), device = Color(0.62, 0.22, 0.12, 0.8), index = 1 },
 	ShipState.Faction.PIRATE: { canvas = Color(0.22, 0.20, 0.22), flag = Color(0.72, 0.08, 0.08), device = Color(0.80, 0.77, 0.70, 0.85), index = 2 } }
-const WAKE_LIFE := 6.0
+const WAKE_LIFE := 6.0 # as in wake.gdshader
+const WAKE_COLS := 7
 
 var state: ShipState
 var ocean: Ocean
@@ -21,7 +22,7 @@ var _spray: GPUParticles3D
 var _lamp: OmniLight3D
 var _run := 0.0
 var _wake := MeshInstance3D.new()
-var _wake_mesh := ImmediateMesh.new()
+var _wake_mesh := ArrayMesh.new()
 var _trail: Array[Dictionary] = []
 var _set_amount := 0.0
 var _heel := 0.0
@@ -34,12 +35,14 @@ func setup(s: ShipState, o: Ocean) -> void:
 	add_child(_tilt)
 	_wake.mesh = _wake_mesh
 	_wake.top_level = true
+	_wake.extra_cull_margin = 40.0 # the shader spreads it sideways
 	_wake.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_wake.material_override = Look.wake
 	add_child(_wake)
 	_foam = MeshInstance3D.new()
 	_foam.material_override = Look.foam
 	_foam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_foam.extra_cull_margin = 4.0
 	add_child(_foam)
 	if s.faction == ShipState.Faction.PLAYER:
 		_lamp = OmniLight3D.new()
@@ -61,6 +64,8 @@ func rebuild() -> void:
 	var half := Vector2(float(state.def.length) * 0.62, float(state.def.beam) * 1.0)
 	var plane := PlaneMesh.new()
 	plane.size = half * 2.0
+	plane.subdivide_width = 11
+	plane.subdivide_depth = 5
 	_foam.mesh = plane
 	_foam.set_instance_shader_parameter("half_size", half)
 	if _spray != null:
@@ -119,7 +124,6 @@ func update(alpha: float, delta: float, wind_to: float, night: float, detail: bo
 		_tilt.rotation.z -= minf(t * 0.11, 0.7)
 		_tilt.rotation.x += t * 0.05
 	_foam.visible = state.dead_time < 3.0
-	_foam.position.y = 0.30
 	_run += state.speed * delta
 	_foam.set_instance_shader_parameter("strength", clampf(absf(state.speed) / 11.0, 0.05, 1.0))
 	_foam.set_instance_shader_parameter("run", fposmod(_run, 9.0 * 4.1 * 10.0))
@@ -149,27 +153,47 @@ func _damage_fx(B: float) -> void:
 		_fire = null
 
 func _update_wake(delta: float, fwd: Vector2, right: Vector2, L: float, B: float) -> void:
-	for t in _trail:
-		t.age += delta
-	while not _trail.is_empty() and _trail[0].age > WAKE_LIFE:
+	var changed := false
+	while not _trail.is_empty() and ocean.time - float(_trail[0].born) > WAKE_LIFE:
 		_trail.pop_front()
+		changed = true
 	var head := flat_pos + fwd * L * 0.30
+	var power := clampf(absf(state.speed) / 9.0, 0.0, 1.0) if state.alive else 0.0
 	if state.alive and (_trail.is_empty() or head.distance_to(_trail[-1].pos) > 2.2):
-		_trail.append({ pos = head, right = right, age = 0.0, power = clampf(absf(state.speed) / 9.0, 0.0, 1.0) })
+		_trail.append({ pos = head, right = right, born = ocean.time, power = power })
+		changed = true
+	_wake.set_instance_shader_parameter("head", Vector4(head.x, head.y, right.x, right.y))
+	_wake.set_instance_shader_parameter("head_power", power)
+	_wake.set_instance_shader_parameter("beam", B)
+	if changed:
+		_build_wake()
+
+## A strip of quads along the trail, WAKE_COLS points wide so it can bend over waves.
+func _build_wake() -> void:
 	_wake_mesh.clear_surfaces()
-	if _trail.size() < 2:
+	if _trail.is_empty():
 		return
-	_wake_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+	var verts := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var data := PackedFloat32Array()
+	var idx := PackedInt32Array()
 	for i in _trail.size() + 1:
 		var live := i == _trail.size()
-		var t: Dictionary = { pos = head, right = right, age = 0.0, power = _trail[-1].power } if live else _trail[i]
-		var w: float = B * 0.45 + float(t.age) * (1.3 + B * 0.16)
-		for side: float in [-1.0, 1.0]:
-			var p: Vector2 = t.pos + (t.right as Vector2) * w * side
-			_wake_mesh.surface_set_color(Color(1, 1, 1, t.power))
-			_wake_mesh.surface_set_uv(Vector2(float(t.age) / WAKE_LIFE, side * 0.5 + 0.5))
-			_wake_mesh.surface_add_vertex(Vector3(p.x, 0.0, p.y))
-	_wake_mesh.surface_end()
+		var t := _trail[mini(i, _trail.size() - 1)]
+		for c in WAKE_COLS:
+			verts.append(Vector3(t.pos.x, 0.0, t.pos.y))
+			uvs.append(Vector2(1.0 if live else 0.0, float(c) / (WAKE_COLS - 1)))
+			data.append_array([t.right.x, t.right.y, t.born, t.power])
+			if i > 0 and c > 0:
+				var v := i * WAKE_COLS + c
+				idx.append_array([v - WAKE_COLS - 1, v - WAKE_COLS, v - 1, v - WAKE_COLS, v, v - 1])
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_TEX_UV] = uvs
+	arr[Mesh.ARRAY_CUSTOM0] = data
+	arr[Mesh.ARRAY_INDEX] = idx
+	_wake_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
 
 func _make_spray(L: float, B: float) -> GPUParticles3D:
 	var p := GPUParticles3D.new()

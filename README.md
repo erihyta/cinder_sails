@@ -13,10 +13,10 @@ Open `game/project.godot` in Godot 4.8 and press F5.
 |---|---|
 | W / S | more / less sail (hold S when furled to back up) |
 | A / D | steer |
-| Space | fire whichever side bears on an enemy |
+| Space | auto-aim: fire whichever side bears on an enemy |
 | Q / E | fire port / starboard |
-| Left mouse | fire at the cursor |
-| Shift | class ability (the siege mortar aims at the cursor) |
+| Left mouse | aimed fire at the cursor; lead far or fast ships yourself |
+| Shift | class ability (siege mortar: hold to see where it lands, release to fire) |
 | R | round shot / chain shot (chain tears sails) |
 | F | enter port: trade, repair, buy ships |
 | Right-drag, Left / Right arrows (or Z / C) | turn and tilt the camera |

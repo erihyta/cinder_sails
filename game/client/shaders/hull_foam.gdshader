@@ -1,16 +1,22 @@
 shader_type spatial;
-render_mode unshaded, cull_disabled, depth_draw_never, shadows_disabled;
+render_mode unshaded, cull_disabled, depth_draw_never, shadows_disabled, skip_vertex_transform;
 // Broken foam collar where the hull meets the water, streaming aft with speed.
+#include "waves.gdshaderinc"
 #include "clouds.gdshaderinc"
-uniform float strength = 0.5;
-uniform float run = 0.0; // metres sailed, so the lace stays put in the water
-uniform vec2 half_size = vec2(8.0, 3.0);
+// Per ship, so these must be instance uniforms: ship_view.gd sets them on the mesh.
+instance uniform float strength = 0.5;
+instance uniform float run = 0.0; // metres sailed, so the lace stays put in the water
+instance uniform vec2 half_size = vec2(8.0, 3.0);
 uniform vec3 tint = vec3(1.0);
+
+void vertex() {
+	VERTEX = on_water((MODEL_MATRIX * vec4(VERTEX, 1.0)).xz, VIEW_MATRIX);
+}
 
 void fragment() {
 	vec2 p = (UV - 0.5) * 2.0;
 	vec2 m = p * half_size + vec2(run, 0.0);
-	float lace = texture(sea_tex, m / 9.0).r * 0.6 + texture(sea_tex, m.yx / 4.1).r * 0.4;
+	float lace = texture(sea_tex, m / 9.0 + sea_time * vec2(0.006, 0.011)).r * 0.6 + texture(sea_tex, m.yx / 4.1 - sea_time * vec2(0.021, 0.013)).r * 0.4;
 	float r = length(p);
 	float ring = 1.0 - smoothstep(0.62, 1.0, r);
 	float body = ring * mix(0.45, 1.0, smoothstep(-0.6, 0.9, p.x)) * (0.45 + 0.75 * strength);

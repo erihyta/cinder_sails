@@ -10,6 +10,7 @@ const HALF := WorldMap.SIZE / 2.0
 const DAY := 780.0
 const BALL_SPEED := 58.0
 const MORTAR_SPEED := 42.0
+const TRAVERSE := 0.6 ## how far guns swing fore and aft of the beam, radians
 const SAFE_RADIUS := 85.0
 const PIRATES := 11
 const MERCHANTS := 7
@@ -230,24 +231,48 @@ func _guns(s: ShipState) -> void:
 func _queue_broadside(s: ShipState, side: float) -> void:
 	var n := int(s.def.guns)
 	var aim := s.in_aim
+	var target := 0
 	if aim == Vector2.INF:
-		aim = auto_aim(s, side)
+		var t := auto_target(s, side)
+		aim = s.pos + s.starboard() * side * float(s.def.range) * 0.8 # nobody there: straight abeam
+		if t != null:
+			target = t.id
+			aim = auto_aim(s, t)
 	for i in n:
-		_queue.append({ t = i * minf(0.07, 0.8 / n) + rng.randf() * 0.03, ship = s.id, side = side, along = (float(i) + 0.5) / n - 0.5, aim = aim, ammo = s.in_ammo })
+		_queue.append({ t = i * minf(0.07, 0.8 / n) + rng.randf() * 0.03, ship = s.id, side = side, along = (float(i) + 0.5) / n - 0.5, aim = aim, target = target, ammo = s.in_ammo })
 
-## Leads the nearest enemy that this side can bear on; otherwise straight abeam.
-func auto_aim(s: ShipState, side: float) -> Vector2:
+## The enemy this side would shoot at by itself: the nearest one in range and arc.
+func auto_target(s: ShipState, side: float) -> ShipState:
 	var beam := s.starboard() * side
-	var best := float(s.def.range) * 1.1
-	var aim := s.pos + beam * float(s.def.range) * 0.8
+	var best := float(s.def.range)
+	var found: ShipState = null
 	for o: ShipState in ships.values():
 		if o.alive and s.hostile_to(o):
 			var to := o.pos - s.pos
 			var dist := to.length()
-			if dist < best and beam.dot(to / maxf(dist, 0.01)) > 0.7:
+			if dist < best and absf(beam.angle_to(to)) < TRAVERSE:
 				best = dist
-				aim = o.pos + (o.vel - s.vel * 0.3) * (dist / BALL_SPEED)
-	return aim
+				found = o
+	return found
+
+## Auto-aim points at where the target is now, so it suits slow or close targets;
+## far or fast ones need a captain who leads the shot (in_aim). AI gunners do lead.
+func auto_aim(s: ShipState, t: ShipState) -> Vector2:
+	if not s.ai:
+		return t.pos
+	return t.pos + (t.vel - s.vel * 0.3) * (t.pos.distance_to(s.pos) / BALL_SPEED)
+
+## How a side lies on an aim point: x = angle off the beam, y = distance. The guns
+## only swing so far and shoot so far.
+func _lay(s: ShipState, side: float, aim: Vector2) -> Vector2:
+	var to := aim - s.pos
+	return Vector2(clampf((s.starboard() * side).angle_to(to), -TRAVERSE, TRAVERSE), clampf(to.length(), 14.0, s.def.range))
+
+## Where the middle of a broadside aimed at this point comes down.
+func landing(s: ShipState, side: float, aim: Vector2) -> Vector2:
+	var lay := _lay(s, side, aim)
+	var beam := s.starboard() * side
+	return s.pos + beam * float(s.def.beam) * 0.5 + beam.rotated(lay.x) * lay.y
 
 func _fire_queue(dt: float) -> void:
 	for i in range(_queue.size() - 1, -1, -1):
@@ -261,29 +286,41 @@ func _fire_queue(dt: float) -> void:
 			continue
 		var beam: Vector2 = s.starboard() * float(q.side)
 		var from: Vector2 = s.pos + s.forward() * float(q.along) * float(s.def.length) * 0.62 + beam * float(s.def.beam) * 0.5
-		var to: Vector2 = q.aim - s.pos
-		var off := clampf(beam.angle_to(to), -0.6, 0.6)
-		var dir := beam.rotated(off + rng.randfn(0.0, 0.022))
-		var dist := clampf(to.length() * rng.randf_range(0.94, 1.06), 14.0, s.def.range)
+		var target: ShipState = ships.get(q.target)
+		if target != null and target.alive and not s.ai:
+			q.aim = auto_aim(s, target) # each gun of the roll is laid as it fires
+		var lay := _lay(s, q.side, q.aim)
+		var dir := beam.rotated(lay.x + rng.randfn(0.0, 0.022))
+		var dist := clampf(lay.y * rng.randf_range(0.94, 1.06), 14.0, s.def.range)
 		var height := 1.4 + float(s.def.length) * 0.05
 		_shoot(s, from, dir, dist, BALL_SPEED, height, dist * 0.06, s.def.ball, 0.0, int(q.ammo))
 		events.append({ type = "cannon", ship = s.id, pos = from, dir = dir, height = height })
 
 func _fire_mortar(s: ShipState) -> void:
 	var m: Dictionary = s.def.mortar
-	var aim := s.in_aim
-	if aim == Vector2.INF:
-		var t := _nearest_enemy(s, m.range)
-		if t == null:
-			return
-		aim = t.pos + t.vel * (t.pos.distance_to(s.pos) / MORTAR_SPEED)
-	var to := aim - s.pos
-	var dist := clampf(to.length(), m.min_range, m.range)
+	var at := mortar_landing(s, s.in_aim)
+	if at == Vector2.INF:
+		return
+	var to := at - s.pos
+	var dist := to.length()
 	s.ability_cd = m.reload
 	_shoot(s, s.pos, to.normalized(), dist, MORTAR_SPEED, 3.0, dist * 0.42, m.damage, m.radius, ShipState.Ammo.ROUND)
-	events.append({ type = "mortar", ship = s.id, pos = s.pos, target = s.pos + to.normalized() * dist, time = dist / MORTAR_SPEED, radius = m.radius })
+	events.append({ type = "mortar", ship = s.id, pos = s.pos, target = at, time = dist / MORTAR_SPEED, radius = m.radius })
 
-func _nearest_enemy(s: ShipState, within: float) -> ShipState:
+## Where the mortar shell comes down for this aim (INF = lead the nearest enemy).
+## INF when there is nothing to shoot at.
+func mortar_landing(s: ShipState, aim: Vector2) -> Vector2:
+	var m: Dictionary = s.def.mortar
+	if aim == Vector2.INF:
+		var t := nearest_enemy(s, m.range)
+		if t == null:
+			return Vector2.INF
+		aim = t.pos + t.vel * (t.pos.distance_to(s.pos) / MORTAR_SPEED)
+	var to := aim - s.pos
+	var dir := to.normalized() if to.length() > 0.1 else s.forward()
+	return s.pos + dir * clampf(to.length(), m.min_range, m.range)
+
+func nearest_enemy(s: ShipState, within: float) -> ShipState:
 	var best: ShipState = null
 	for o: ShipState in ships.values():
 		if o.alive and s.hostile_to(o):

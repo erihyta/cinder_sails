@@ -54,6 +54,32 @@ func _init() -> void:
 	check(not t.alive and s.xp > 0, "sinking gives XP")
 	check(w.crates.size() == 0, "player-type wreck drops no crates")
 
+	# Auto-aim suits slow and close targets; far, fast ones need leading by hand.
+	var rate := func(dist: float, speed: float, lead: bool) -> float:
+		var hits := 0
+		for i in 12:
+			var q := SimWorld.new(i)
+			var me := q.add_ship("wayfarer", ShipState.Faction.PLAYER, open_water(q), 0.0, false)
+			var it := q.add_ship("wayfarer", ShipState.Faction.PIRATE, me.pos + Vector2(0, dist), 0.0, false)
+			for k in 60:
+				it.vel = Vector2(speed, 0); it.speed = speed; it.heading = 0.0; it.in_rudder = 0.0; it.in_sail = 0
+				me.in_fire_starboard = k == 0
+				if k == 0 and lead: me.in_aim = it.pos + Vector2(speed * (dist / SimWorld.BALL_SPEED + 0.12), 0)
+				q.step()
+				for e in q.events:
+					if e.type == "hit": hits += 1
+				q.events.clear()
+		return hits / (12.0 * float(ShipCatalog.by_id("wayfarer").guns))
+	var r := { still = rate.call(60.0, 0.0, false), near = rate.call(25.0, 7.0, false), fast = rate.call(65.0, 11.0, false), led = rate.call(65.0, 11.0, true) }
+	print("hit rate: auto still 60 m %.0f%%, auto slow 25 m %.0f%%, auto fast 65 m %.0f%%, led fast 65 m %.0f%%" % [r.still * 100, r.near * 100, r.fast * 100, r.led * 100])
+	check(r.still > 0.6 and r.near > 0.6 and r.fast < 0.3 and r.led > r.fast + 0.3, "auto-aim hits slow or close, aiming beats it far and fast")
+	w = SimWorld.new()
+	s = w.add_ship("wayfarer", ShipState.Faction.PLAYER, open_water(w), 0.0, false)
+	t = w.add_ship("wayfarer", ShipState.Faction.PIRATE, s.pos + Vector2(40, 40), 0.0, false)
+	check(w.auto_target(s, 1.0) == null, "no auto target outside the guns' swing")
+	t.pos = s.pos + Vector2(10, 40)
+	check(w.auto_target(s, 1.0) == t and w.auto_target(s, -1.0) == null, "auto target is on the right side")
+
 	# Port side, and the mortar.
 	var a := w.add_ship("anvil", ShipState.Faction.PLAYER, open_water(w) + Vector2(0, -60), 0.0, false)
 	var u := w.add_ship("wayfarer", ShipState.Faction.PIRATE, a.pos + Vector2(80, 0), 0.0, false)

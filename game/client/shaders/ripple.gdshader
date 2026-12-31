@@ -1,6 +1,7 @@
 shader_type spatial;
-render_mode unshaded, cull_disabled, depth_draw_never, shadows_disabled;
+render_mode unshaded, cull_disabled, depth_draw_never, shadows_disabled, skip_vertex_transform;
 // Rings spreading from a splash. INSTANCE_CUSTOM.x = age 0..1
+#include "waves.gdshaderinc"
 #include "clouds.gdshaderinc"
 uniform vec3 tint = vec3(1.0);
 varying float age;
@@ -9,6 +10,7 @@ varying vec2 wp;
 void vertex() {
 	age = INSTANCE_CUSTOM.x;
 	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
+	VERTEX = on_water(wp, VIEW_MATRIX);
 }
 
 void fragment() {

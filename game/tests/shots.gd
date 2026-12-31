@@ -89,6 +89,44 @@ func run() -> void:
 		place(Vector2(-60, 20), 0.3); p.in_sail = 3; p.speed = 10.0
 		g.rig.set_view(2.3, 26, 36)
 		await wait(2.5); await snap("close")
+	if want("aim"):
+		refit("resolve"); place(Vector2(-60, 20), 0.3); p.in_sail = 2; p.speed = 8.0; sky(10.0, 0.0)
+		var a1 := foe("wayfarer", Vector2(4, 44), 0.3); a1.in_sail = 2; a1.speed = 8.0
+		var a2 := foe("marigold", Vector2(16, -52), 0.5); a2.in_sail = 2; a2.speed = 7.0
+		g.rig.set_view(0.6, 52, 120)
+		await wait(0.6)
+		Input.warp_mouse(root.get_visible_rect().size * Vector2(0.60, 0.72))
+		await wait(0.4); await snap("aim_guns")
+		g.fire_port = true; await wait(0.4); g.fire_port = false; await snap("aim_reload")
+		g.rig.set_view(1.6, 34, 90); await wait(0.6); await snap("aim_low")
+		refit("anvil"); p.ability_cd = 0.0
+		g.rig.set_view(0.6, 55, 170)
+		var ev := InputEventKey.new(); ev.physical_keycode = KEY_SHIFT; ev.keycode = KEY_SHIFT; ev.pressed = true
+		Input.parse_input_event(ev)
+		await wait(0.6); await snap("aim_mortar")
+		var early := p.ability_cd > 0.0
+		ev = ev.duplicate(); ev.pressed = false; Input.parse_input_event(ev)
+		await wait(0.3)
+		print("input: mortar waits for release %s, fires on release %s" % [not early, p.ability_cd > 0.0])
+		a1.alive = false; a2.alive = false
+	if want("foam"): # the collar must stream aft: compare frames
+		refit("wayfarer"); place(Vector2(-60, 20), 0.3); p.in_sail = 3; p.speed = 11.0; sky(10.0, 0.0)
+		g.rig.set_view(0.9, 48, 36)
+		await wait(1.0)
+		for i in 3:
+			await snap("foam%d" % i); await wait(0.15)
+	if want("wake"): # foam must lie on the water: open sea, storm, and shallows
+		for m: Array in [["wake_fair", 9.5, 0.0, 2.6, 24.0, 60.0], ["wake_storm", 14.0, 1.0, 2.6, 24.0, 60.0], ["wake_top", 14.0, 1.0, 0.9, 60.0, 90.0]]:
+			sky(m[1], m[2]); place(Vector2(-90, 0), 0.3); p.in_sail = 3; p.speed = 11.0
+			g.rig.set_view(m[3], m[4], m[5])
+			await wait(4.5); await snap(m[0])
+		sky(9.5, 0.0)
+	if want("rain"):
+		for m: Array in [["rain_near", 50.0, 32.0], ["rain_far", 50.0, 190.0], ["rain_low", 24.0, 190.0], ["rain_down", 82.0, 190.0]]:
+			sky(14.0, 1.0); place(Vector2(-90, 0), 0.3); p.in_sail = 3
+			g.rig.set_view(0.5, m[1], m[2])
+			await wait(1.6); await snap(m[0])
+		sky(9.5, 0.0)
 	if want("battle"):
 		refit("valiant"); place(Vector2(-40, 30), 0.1); p.in_sail = 2; p.speed = 8.0
 		var a := foe("resolve", Vector2(6, 48), 0.1); a.in_sail = 2; a.speed = 8.0

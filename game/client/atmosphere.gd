@@ -15,6 +15,8 @@ const KEYS := [
 	[20.2, Color(0.55, 0.62, 0.95), 0.75, Color(0.090, 0.130, 0.280), Color(0.270, 0.270, 0.420), 1.50],
 	[24.0, Color(0.56, 0.70, 1.00), 0.95, Color(0.050, 0.100, 0.210), Color(0.130, 0.220, 0.350), 1.90]]
 
+const RAIN_DEPTH := 90.0
+
 var night := 0.0
 var _sun := DirectionalLight3D.new()
 var _env := Environment.new()
@@ -82,7 +84,7 @@ func track(mat: ShaderMaterial) -> void:
 func untrack(mat: ShaderMaterial) -> void:
 	_mats.erase(mat)
 
-func update(delta: float, sim: SimWorld, focus: Vector3, sea: Vector2) -> void:
+func update(delta: float, sim: SimWorld, rig: CameraRig, sea: Vector2) -> void:
 	var h := sim.hour
 	var i := 0
 	while i < KEYS.size() - 2 and h > float(KEYS[i + 1][0]):
@@ -137,9 +139,23 @@ func update(delta: float, sim: SimWorld, focus: Vector3, sea: Vector2) -> void:
 	_rain.emitting = storm > 0.25
 	_rain.visible = _rain.visible or _rain.emitting
 	_rain.amount_ratio = clampf((storm - 0.2) * 1.3, 0.05, 1.0)
-	_rain.position = focus + Vector3(0, 34, 0)
-	var wind := Vector2.from_angle(sim.wind_to) * 14.0 * storm
-	(_rain.process_material as ParticleProcessMaterial).direction = Vector3(wind.x, -46, wind.y).normalized()
+	_aim_rain(sim.wind_to, storm, rig)
+
+## Rain fills the camera's view, not a spot on the sea, so it covers the screen at
+## any zoom and tilt. It is built for RAIN_DEPTH metres and scaled to the zoom.
+func _aim_rain(wind_to: float, storm: float, rig: CameraRig) -> void:
+	var size := clampf(rig.distance * 1.1, 45.0, 120.0) / RAIN_DEPTH
+	var view := rig.cam.global_basis.orthonormalized()
+	_rain.global_transform = Transform3D(view.scaled(Vector3.ONE * size), rig.cam.global_position)
+	var wind := Vector2.from_angle(wind_to) * 14.0 * storm
+	var fall := view.inverse() * Vector3(wind.x, -46, wind.y).normalized()
+	var pm := _rain.process_material as ParticleProcessMaterial
+	pm.direction = fall
+	# Half the view at mid depth, and room for drops that fall in from outside.
+	var tall := tan(deg_to_rad(rig.cam.fov * 0.5)) * RAIN_DEPTH
+	var screen := get_viewport().get_visible_rect().size
+	pm.emission_box_extents = Vector3(tall * screen.x / maxf(screen.y, 1.0), tall, RAIN_DEPTH * 0.42)
+	pm.emission_shape_offset = Vector3(0, 0, -RAIN_DEPTH * 0.58) - fall * 50.0 * float(_rain.lifetime) * 0.5
 
 func _make_rain(amount: int) -> void:
 	_rain = GPUParticles3D.new()
@@ -147,11 +163,11 @@ func _make_rain(amount: int) -> void:
 	_rain.lifetime = 0.8
 	_rain.emitting = false
 	_rain.visible = false
-	_rain.visibility_aabb = AABB(Vector3(-80, -60, -80), Vector3(160, 100, 160))
+	_rain.local_coords = true
+	_rain.visibility_aabb = AABB(Vector3(-160, -120, -160), Vector3(320, 240, 320))
 	_rain.transform_align = GPUParticles3D.TRANSFORM_ALIGN_Y_TO_VELOCITY
 	var pm := ParticleProcessMaterial.new()
 	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
-	pm.emission_box_extents = Vector3(62, 6, 62)
 	pm.spread = 1.5
 	pm.initial_velocity_min = 46.0
 	pm.initial_velocity_max = 54.0
