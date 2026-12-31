@@ -150,6 +150,17 @@ func run() -> void:
 		await wait(0.3)
 		print("input: mortar waits for release %s, fires on release %s" % [not early, p.ability_cd > 0.0])
 		a1.alive = false; a2.alive = false
+	if want("looks"):
+		refit("majesty"); place(Vector2(-60, 20), 0.3); p.in_sail = 2; p.speed = 8.0; sky(10.0, 0.0)
+		var mark := foe("wayfarer", Vector2(4, 50), 0.3); mark.in_sail = 2; mark.speed = 8.0
+		g.rig.set_view(1.5, 55, 150); await wait(0.6)
+		await press(KEY_E, true)
+		for i in 3:
+			g.guide.look = i + 1
+			await point(p.pos + p.starboard().rotated(0.12) * 62.0); await wait(0.1); await snap("look%d_hit" % (i + 1))
+			await point(p.pos + p.starboard().rotated(-0.60) * 60.0); await wait(0.1); await snap("look%d_part" % (i + 1))
+		g._aim_spent = true
+		await press(KEY_E, false); mark.alive = false
 	if want("target"):
 		refit("resolve"); place(Vector2(-60, 20), 0.3); p.in_sail = 2; p.speed = 8.0; sky(10.0, 0.0)
 		var near_one := foe("wayfarer", Vector2(4, 34), 0.3); near_one.in_sail = 2; near_one.speed = 8.0
@@ -209,6 +220,22 @@ func run() -> void:
 			var s := foe(id, Vector2(-45 + (x % 4) * 32, -34 + (x / 4) * 62), 0.6, ShipState.Faction.PLAYER); s.in_sail = 3; s.speed = 6.0; x += 1
 		g.rig.set_view(0.2, 46, 120)
 		await wait(2.0); await snap("fleet")
+	if want("menu"):
+		place(Vector2(-60, 20), 0.3); p.in_sail = 3; p.speed = 10.0
+		await wait(0.4); await press(KEY_ESCAPE, true); await press(KEY_ESCAPE, false)
+		var opened: bool = g.hud.menu_open()
+		var stood := p.pos
+		await wait(0.5)
+		var pick: OptionButton = g.hud._menu.find_children("*", "OptionButton", true, false)[0]
+		pick.show_popup(); await wait(0.2); await snap("menu")
+		var list := pick.get_popup()
+		list.set_focused_item(2); await wait(0.1)
+		list.id_pressed.emit(2); list.hide(); pick.select(2); pick.item_selected.emit(2)
+		await wait(0.2)
+		var paused := p.pos == stood
+		await press(KEY_ESCAPE, true); await press(KEY_ESCAPE, false)
+		await wait(0.3)
+		print("input: Esc opens the menu %s, world waits %s, dropdown sets the look %s, Esc closes and sails on %s" % [opened, paused, g.guide.look == 2, not g.hud.menu_open() and p.pos != stood])
 	if want("port"):
 		place(g.sim.map.ports[0].pos, 1.0); p.gold = 1200; p.xp = 200; p.in_sail = 0; p.speed = 0.0
 		await wait(0.4); g.hud.toggle_port(); await wait(0.3); await snap("port"); g.hud.toggle_port()

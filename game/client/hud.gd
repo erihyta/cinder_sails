@@ -21,6 +21,7 @@ var _hit := 0.0
 var _panel: PanelContainer
 var _body: VBoxContainer
 var _prompt: Button
+var _menu: Control
 
 func setup(g: Node3D) -> void:
 	game = g
@@ -45,6 +46,7 @@ func setup(g: Node3D) -> void:
 	_panel.add_child(_body)
 	if g.touch:
 		_touch_controls()
+	_make_menu()
 
 func toast(text: String) -> void:
 	_toasts.append({ text = text, age = 0.0 })
@@ -54,8 +56,15 @@ func toast(text: String) -> void:
 func hit_confirm() -> void:
 	_hit = 1.0
 
+## Either the port or the menu is up, so the keys must not steer the ship.
 func panel_open() -> bool:
+	return port_open() or menu_open()
+
+func port_open() -> bool:
 	return _panel != null and _panel.visible
+
+func menu_open() -> bool:
+	return _menu != null and _menu.visible
 
 func _process(delta: float) -> void:
 	if game == null:
@@ -66,9 +75,9 @@ func _process(delta: float) -> void:
 	_toasts = _toasts.filter(func(t: Dictionary) -> bool: return t.age < 5.0)
 	var port: Dictionary = game.sim.port_in_reach(game.player)
 	_prompt.visible = not port.is_empty() and not panel_open()
-	if panel_open() and port.is_empty():
+	if port_open() and port.is_empty():
 		_panel.visible = false
-	if panel_open():
+	if port_open():
 		_panel.position = (size - _panel.size) * 0.5
 	queue_redraw()
 
@@ -250,10 +259,54 @@ func _bake_map(map: WorldMap) -> ImageTexture:
 			img.set_pixel(x, y, c)
 	return ImageTexture.create_from_image(img)
 
+# --- Menu -------------------------------------------------------------------
+
+## Esc closes the port if it is open, otherwise shows or hides the menu.
+func toggle_menu() -> void:
+	if port_open():
+		_panel.visible = false
+	else:
+		_menu.visible = not _menu.visible
+
+func _make_menu() -> void:
+	_menu = ColorRect.new() # dims the game and keeps clicks from reaching it
+	(_menu as ColorRect).color = Color(0.0, 0.04, 0.07, 0.55)
+	_menu.visible = false
+	add_child(_menu)
+	_menu.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var middle := CenterContainer.new()
+	_menu.add_child(middle)
+	middle.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", _panel.get_theme_stylebox("panel"))
+	card.custom_minimum_size = Vector2(520, 0)
+	middle.add_child(card)
+	var rows := VBoxContainer.new()
+	rows.add_theme_constant_override("separation", 16)
+	card.add_child(rows)
+	_label(rows, "Settings", 34, GOLD)
+	var line := HBoxContainer.new()
+	rows.add_child(line)
+	_label(line, "Aiming path", 21, PAPER, true)
+	var pick := OptionButton.new()
+	pick.focus_mode = Control.FOCUS_NONE
+	pick.custom_minimum_size = Vector2(250, 0)
+	for i in AimGuide.LOOKS.size():
+		pick.add_item(AimGuide.LOOKS[i], i)
+	pick.select(game.guide.look)
+	pick.item_selected.connect(func(i: int) -> void:
+		game.guide.look = i
+		game.save_settings())
+	line.add_child(pick)
+	_button(rows, "Resume  [Esc]", true, toggle_menu, false)
+	_button(rows, "Save and quit", true, func() -> void: game.quit_game(), false)
+
 # --- Port screen ------------------------------------------------------------
 
 func toggle_port() -> void:
-	if panel_open():
+	if menu_open():
+		return
+	if port_open():
 		_panel.visible = false
 	elif not game.sim.port_in_reach(game.player).is_empty():
 		game.player.in_sail = 0
@@ -352,6 +405,9 @@ func _make_theme() -> Theme:
 	t.set_stylebox("disabled", "Button", box.call(Color(0.06, 0.13, 0.17, 0.7), Color(1, 1, 1, 0.08), 5.0))
 	t.set_color("font_color", "Button", PAPER)
 	t.set_color("font_disabled_color", "Button", Color(DIM, 0.55))
+	t.set_stylebox("panel", "PopupMenu", box.call(Color(0.06, 0.15, 0.20, 0.98), Color(LINE, 0.6), 8.0))
+	t.set_stylebox("hover", "PopupMenu", box.call(Color(0.16, 0.37, 0.45, 0.98), GOLD, 3.0))
+	t.set_color("font_color", "PopupMenu", PAPER)
 	return t
 
 # --- Touch ------------------------------------------------------------------
@@ -376,3 +432,4 @@ func _touch_controls() -> void:
 	add.call("FIRE", Vector2(-136, -124), br, func() -> void: game.fire_auto = true, func() -> void: game.fire_auto = false)
 	add.call("Ability", Vector2(-260, -124), br, func() -> void: game.ability = true, func() -> void: game.ability = false)
 	add.call("Ammo", Vector2(-136, -228), br, func() -> void: game.toggle_ammo())
+	add.call("Menu", Vector2(-260, -228), br, toggle_menu)
