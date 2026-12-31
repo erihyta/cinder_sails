@@ -15,6 +15,8 @@ const TRAVERSE := 0.6 ## how far guns swing fore and aft of the beam, radians
 const BATTERY := 0.62 ## length of the gun deck, as a share of the ship
 const CREW := 0.12 ## how much faster or slower a gun may load each time
 const SPREAD := 0.5 ## length of the line a broadside lands on, as a share of the gun deck
+const VOLLEY_CD := 12.0
+const VOLLEY_POWER := 2.0 ## damage of a volley's ball, against a normal one
 const SAFE_RADIUS := 85.0
 const CELL := 32.0 ## size of the squares that sort ships for hit checks
 const PIRATES := 11
@@ -208,6 +210,7 @@ func _timers(s: ShipState, dt: float) -> void:
 	var rapid := 2.0 if s.ability_time > 0.0 and s.def.ability == "rapid_fire" else 1.0
 	s.gun_clock += dt * rapid
 	s.ability_cd = maxf(0.0, s.ability_cd - dt)
+	s.volley_cd = maxf(0.0, s.volley_cd - dt)
 	s.since_hit += dt
 	if s.ability_time > 0.0:
 		s.ability_time = maxf(0.0, s.ability_time - dt)
@@ -226,16 +229,24 @@ func _timers(s: ShipState, dt: float) -> void:
 
 ## Firing is per gun: while a side's fire input is on, every gun that is loaded and
 ## bears goes off, the rest wait. One tick of input is a broadside, holding it is fire
-## at will. A client only ever sends "firing" and an aim point, never single shots.
+## at will. With `in_guns_free` a side fires at will whenever it has a target, so a
+## player's client sends nothing at all for the ordinary guns.
 func _guns(s: ShipState) -> void:
+	if s.in_volley and s.volley_cd <= 0.0:
+		_volley(s)
+	if s.in_guns_free:
+		for side: float in [-1.0, 1.0]:
+			if s.loaded(side) > 0:
+				var t := auto_target(s, side)
+				if t != null:
+					_fire_side(s, side, auto_aim(s, t), t.id)
+		return
 	if s.in_fire_port:
-		_fire_side(s, -1.0)
+		_fire_input(s, -1.0)
 	if s.in_fire_starboard:
-		_fire_side(s, 1.0)
+		_fire_input(s, 1.0)
 
-func _fire_side(s: ShipState, side: float) -> void:
-	var ready: Array = s.ready_at[int(side > 0.0)]
-	var n := ready.size()
+func _fire_input(s: ShipState, side: float) -> void:
 	if s.loaded(side) == 0:
 		return
 	var aim := s.in_aim
@@ -246,6 +257,43 @@ func _fire_side(s: ShipState, side: float) -> void:
 		if t != null:
 			target = t.id
 			aim = auto_aim(s, t)
+	_fire_side(s, side, aim, target)
+
+## The captain's own shot: one heavy ball from every gun of a side that bears, whether
+## or not that gun is loaded for ordinary fire. Nothing is spent if none bears.
+func _volley(s: ShipState) -> void:
+	var aim := s.in_aim
+	var target := 0
+	if aim == Vector2.INF:
+		var t := volley_target(s)
+		if t == null:
+			return
+		target = t.id
+		aim = auto_aim(s, t)
+	var side := side_towards(s, aim)
+	var n := int(s.def.guns)
+	var wait := 0.0
+	for i in n:
+		if gun_bears(s, side, gun_place(s, i), aim):
+			_queue.append({ t = wait + rng.randf() * 0.02, ship = s.id, side = side, along = gun_place(s, i), aim = aim, target = target, ammo = s.in_ammo, volley = true })
+			wait += minf(0.035, 0.4 / n)
+	if wait > 0.0:
+		s.volley_cd = VOLLEY_CD
+
+## Who a volley goes to when the captain does not aim it: the picked ship, else the nearer
+## of the two sides' targets.
+func volley_target(s: ShipState) -> ShipState:
+	var a := auto_target(s, -1.0)
+	var b := auto_target(s, 1.0)
+	if a == null or b == null:
+		return b if a == null else a
+	if a.id == s.in_target or b.id == s.in_target:
+		return a if a.id == s.in_target else b
+	return a if a.pos.distance_to(s.pos) < b.pos.distance_to(s.pos) else b
+
+func _fire_side(s: ShipState, side: float, aim: Vector2, target: int) -> void:
+	var ready: Array = s.ready_at[int(side > 0.0)]
+	var n := ready.size()
 	var wait := 0.0
 	for i in n:
 		if float(ready[i]) > s.gun_clock or not gun_bears(s, side, gun_place(s, i), aim):
@@ -254,7 +302,7 @@ func _fire_side(s: ShipState, side: float) -> void:
 		wait += minf(0.07, 0.8 / n) # guns that go together roll along the side
 		# No two crews load alike, so fire at will soon turns from volleys into steady fire.
 		ready[i] = s.gun_clock + t + float(s.def.reload) * rng.randf_range(1.0 - CREW, 1.0 + CREW)
-		_queue.append({ t = t, ship = s.id, side = side, along = gun_place(s, i), aim = aim, target = target, ammo = s.in_ammo })
+		_queue.append({ t = t, ship = s.id, side = side, along = gun_place(s, i), aim = aim, target = target, ammo = s.in_ammo, volley = false })
 
 ## Where a gun stands along its side, -0.5 stern .. 0.5 bow.
 func gun_place(s: ShipState, gun: int) -> float:
@@ -355,13 +403,14 @@ func _fire_queue(dt: float) -> void:
 		var target: ShipState = ships.get(q.target)
 		if target != null and target.alive and not s.ai:
 			q.aim = auto_aim(s, target) # each gun of the roll is laid as it fires
-		elif target == null and s.in_aim != Vector2.INF and (s.in_fire_starboard if q.side > 0.0 else s.in_fire_port):
+		elif target == null and not q.volley and s.in_aim != Vector2.INF and (s.in_fire_starboard if q.side > 0.0 else s.in_fire_port):
 			q.aim = s.in_aim # fire at will follows the cursor
 		var lay := _lay(s, q.side, q.along, q.aim)
 		var dir := beam.rotated(clampf(lay.x, -TRAVERSE, TRAVERSE) + rng.randfn(0.0, 0.022))
 		var dist := clampf(lay.y * rng.randf_range(0.94, 1.06), 14.0, s.def.range)
 		var height := _muzzle_height(s)
-		_shoot(s, from, dir, dist, BALL_SPEED, height, dist * BALL_ARC, s.def.ball, 0.0, int(q.ammo))
+		_shoot(s, from, dir, dist, BALL_SPEED, height, dist * BALL_ARC, float(s.def.ball) * (VOLLEY_POWER if q.volley else 1.0), 0.0, int(q.ammo))
+		shots[-1].heavy = q.volley
 		events.append({ type = "cannon", ship = s.id, pos = from, dir = dir, height = height })
 
 func _fire_mortar(s: ShipState) -> void:
@@ -399,7 +448,7 @@ func nearest_enemy(s: ShipState, within: float) -> ShipState:
 	return best
 
 func _shoot(s: ShipState, from: Vector2, dir: Vector2, dist: float, speed: float, h0: float, arc: float, dmg: float, radius: float, ammo: int) -> void:
-	shots.append({ id = _next_id, owner = s.id, from = from, pos = from, prev = from, dir = dir, dist = dist, speed = speed, h0 = h0, arc = arc, h = h0, prev_h = h0, t = 0.0, dmg = dmg, radius = radius, ammo = ammo })
+	shots.append({ id = _next_id, owner = s.id, from = from, pos = from, prev = from, dir = dir, dist = dist, speed = speed, h0 = h0, arc = arc, h = h0, prev_h = h0, t = 0.0, dmg = dmg, radius = radius, ammo = ammo, heavy = false })
 	_next_id += 1
 
 ## Living ships by map square. A ship is listed in every square it touches, so a ball
@@ -580,6 +629,11 @@ func buy_ship(s: ShipState, ship_id: String) -> bool:
 	s.setup(ship_id)
 	events.append({ type = "refit", ship = s.id })
 	return true
+
+## Admin only: a server must check who is asking. Neither can drop below nothing.
+func grant(s: ShipState, gold: int, xp: int) -> void:
+	s.gold = maxi(0, s.gold + gold)
+	s.xp = maxi(0, s.xp + xp)
 
 func respawn(s: ShipState) -> void:
 	var port := map.nearest_port(s.pos)

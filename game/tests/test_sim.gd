@@ -117,7 +117,43 @@ func _init() -> void:
 	check(shots_fired >= side_guns * 2 and shots_fired <= side_guns * 3 + 1, "fire at will keeps the normal rate (%d shots in 20 s) %s" % [shots_fired, per_second])
 	w.ships.erase(big.id)
 
+	# Guns that fire by themselves, and the volley.
+	w = SimWorld.new()
+	w.map.heights.fill(-10.0)
+	s = w.add_ship("wayfarer", ShipState.Faction.PLAYER, Vector2.ZERO, 0.0, false)
+	t = w.add_ship("wayfarer", ShipState.Faction.PIRATE, Vector2(60, 5), 0.0, false)
+	var friend := w.add_ship("wayfarer", ShipState.Faction.MERCHANT, Vector2(0, -40), 0.0, false)
+	s.in_guns_free = true
+	run(w, 1.0)
+	check(s.loaded(1.0) == 4 and s.loaded(-1.0) == 4, "free guns wait: nobody in the arc, friends ignored")
+	t.pos = Vector2(0, 40); t.vel = Vector2.ZERO
+	run(w, 1.0)
+	check(s.loaded(1.0) == 0 and s.loaded(-1.0) == 4, "free guns fire by themselves, on the target's side only")
+	s.in_guns_free = false
+	run(w, 8.0)
+	check(s.loaded(1.0) == 4, "holding fire keeps them loaded")
+	w.events.clear(); w.shots.clear()
+	var hull := t.hp
+	s.in_volley = true
+	w.step()
+	s.in_volley = false
+	run(w, 2.0)
+	var balls := w.events.filter(func(e: Dictionary) -> bool: return e.type == "cannon").size()
+	check(balls == 4 and s.loaded(1.0) == 4 and s.volley_cd > 9.0 and hull - t.hp > 60.0, "volley: %d heavy balls, %.0f damage, guns stay loaded" % [balls, hull - t.hp])
+	s.in_volley = true
+	run(w, 1.0)
+	check(w.events.filter(func(e: Dictionary) -> bool: return e.type == "cannon").size() == 4, "no second volley before it is ready")
+	s.volley_cd = 0.0; s.in_aim = Vector2(60, 0)
+	w.step()
+	check(s.volley_cd == 0.0, "a volley into the blind spot is not spent")
+	s.in_volley = false
+	w.grant(s, 500, 200); w.grant(s, -9999, 0)
+	check(s.gold == 0 and s.xp == 200, "admin grants, never below zero")
+	friend.alive = false
+
 	# Port side, and the mortar.
+	w = SimWorld.new()
+	s = w.add_ship("wayfarer", ShipState.Faction.PLAYER, open_water(w), 0.0, false)
 	var a := w.add_ship("anvil", ShipState.Faction.PLAYER, open_water(w) + Vector2(0, -60), 0.0, false)
 	var u := w.add_ship("wayfarer", ShipState.Faction.PIRATE, a.pos + Vector2(80, 0), 0.0, false)
 	a.in_aim = u.pos; a.in_ability = true

@@ -14,17 +14,18 @@ var rig := CameraRig.new()
 var low := OS.has_feature("mobile") or OS.get_cmdline_user_args().has("low") ## phone settings
 var touch := DisplayServer.is_touchscreen_available()
 var steer := 0.0 ## from the touch controls
-var fire_port := false
-var fire_starboard := false
-var fire_auto := false
+var volley := false
 var ability := false
 var cursor := Vector2.INF ## the mouse on the sea; INF on touchscreens
 var aiming_mortar := false
 var aiming_guns := false
 const PICK := 70.0 ## how close to a ship a click counts, in screen points
 const FORGET := 320.0 ## metres at which a picked target is dropped
+const HOLD := 0.18 ## seconds after which a press of the left button aims instead of picking
 var _pressed_at := Vector2.INF
-var _aim_spent := false ## already fired during this hold, so letting go should not
+var _held_for := -1.0 ## seconds the left button has been down on the sea; -1 when up
+var _called_off := false ## this hold was called off; nothing until it is let go
+var _right_at := Vector2.INF
 var _ability_held := false
 var _taps := {} ## presses the sim has not seen yet; a frame can be shorter than a tick
 var persist := true
@@ -43,8 +44,8 @@ var _saved := 0.0
 func _enter_tree() -> void:
 	_bind("sail_up", [KEY_W]); _bind("sail_down", [KEY_S])
 	_bind("left", [KEY_A]); _bind("right", [KEY_D])
-	_bind("aim", [KEY_E]); _bind("fire", [KEY_SPACE])
-	_bind("ability", [KEY_SHIFT]); _bind("ammo", [KEY_R]); _bind("port", [KEY_F]); _bind("menu", [KEY_ESCAPE])
+	_bind("aim", [KEY_E]); _bind("volley", [KEY_SPACE]); _bind("hold_fire", [KEY_Q])
+	_bind("ability", [KEY_SHIFT]); _bind("ammo", [KEY_R]); _bind("port", [KEY_F]); _bind("menu", [KEY_ESCAPE]); _bind("admin", [KEY_F1])
 	_bind("cam_left", [KEY_LEFT, KEY_Z]); _bind("cam_right", [KEY_RIGHT, KEY_C])
 
 func _bind(action: String, keys: Array) -> void:
@@ -77,18 +78,20 @@ func _ready() -> void:
 	var home := sim.map.ports[0]
 	player = sim.add_ship("wayfarer", ShipState.Faction.PLAYER, home.pos + (home.dir as Vector2) * 22.0, (home.dir as Vector2).angle(), false)
 	player.gold = 150
+	player.in_guns_free = true
 	_load_captain()
 	sim.populate()
 	_drain_events()
 	_load_settings()
 	hud.setup(self)
 	hud.toast("W / S set sail   ·   A / D steer")
-	hud.toast("Space fires for you   ·   Hold E to aim, let go to fire   ·   Click a ship to target it")
+	hud.toast("Your guns fire by themselves   ·   Click a ship to pick the target")
+	hud.toast("Hold the left button to aim a volley, let go to fire")
 
 # --- Per frame --------------------------------------------------------------
 
 func _process(delta: float) -> void:
-	_read_input()
+	_read_input(delta)
 	if not hud.menu_open(): # the world waits behind the menu
 		_acc = minf(_acc + delta, 0.2)
 	while _acc >= SimWorld.TICK:
@@ -119,18 +122,19 @@ func _process(delta: float) -> void:
 	if _saved > 15.0:
 		_save_captain()
 
-func _read_input() -> void:
+func _read_input(delta: float) -> void:
 	var busy := hud.panel_open()
 	player.in_rudder = 0.0 if busy else clampf(Input.get_axis("left", "right") + steer, -1.0, 1.0)
 	player.in_reverse = Input.is_action_pressed("sail_down") and player.in_sail == 0 and not busy
-	player.in_fire_port = false
-	player.in_fire_starboard = false
+	player.in_volley = false
 	player.in_ability = false
 	player.in_aim = Vector2.INF
 	aiming_mortar = false
 	var was_aiming := aiming_guns
 	aiming_guns = false
+	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT): _held_for = -1.0
 	if busy:
+		_held_for = -1.0
 		_ability_held = false
 		_taps.clear()
 		return
@@ -138,27 +142,24 @@ func _read_input() -> void:
 	if Input.is_action_just_pressed("sail_down"): change_sail(-1)
 	if Input.is_action_just_pressed("ammo"): toggle_ammo()
 	cursor = Vector2.INF if touch else rig.sea_point(get_viewport().get_mouse_position())
+	if Input.is_action_just_pressed("hold_fire"): toggle_guns()
 
-	# Auto-aim: Space fires whichever side has a target.
-	if Input.is_action_pressed("fire") or fire_auto:
-		_auto_fire()
-	if fire_port or _taps.has("port"): player.in_fire_port = true
-	if fire_starboard or _taps.has("starboard"): player.in_fire_starboard = true
-	# Aimed fire at the cursor, by the side that faces it. Hold E to see the paths, let go
-	# for a broadside. With E held, holding the left button fires each gun as it loads.
+	# The guns fire by themselves; the volley is the captain's. Space sends it at the target,
+	# holding the left button (or E) aims it and letting go fires. A right click calls it off.
+	if Input.is_action_just_pressed("volley") or volley:
+		volley = false
+		if player.volley_cd <= 0.0 and sim.volley_target(player) == null:
+			hud.toast("No target beside the ship")
+		_taps.volley = Vector2.INF
 	if not touch:
-		aiming_guns = Input.is_action_pressed("aim") and player.alive
-		if aiming_guns and not was_aiming: _aim_spent = false
-		var click := aiming_guns and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and get_viewport().gui_get_hovered_control() == null
-		if click: _aim_spent = true
-		if was_aiming and not aiming_guns and not _aim_spent: _taps.aimed = cursor
-		if click or _taps.has("aimed"):
-			var at: Vector2 = cursor if click else _taps.aimed
-			var side := sim.side_towards(player, at)
-			if sim.bears(player, side, at):
-				player.in_aim = at
-				player.in_fire_starboard = side > 0.0
-				player.in_fire_port = side < 0.0
+		if _held_for >= 0.0: _held_for += delta
+		var hold := Input.is_action_pressed("aim") or _held_for > HOLD
+		aiming_guns = hold and player.alive and not _called_off
+		if was_aiming and not hold and player.alive and not _called_off: _taps.volley = cursor
+		if not hold: _called_off = false
+	if _taps.has("volley"):
+		player.in_volley = true
+		player.in_aim = _taps.volley
 
 	# The mortar shows its mark while held and fires on release; the rest act at once.
 	var held := Input.is_action_pressed("ability") or ability
@@ -172,18 +173,14 @@ func _read_input() -> void:
 		player.in_ability = true
 		if player.def.ability == "mortar":
 			player.in_aim = _taps.ability
-			player.in_fire_port = false # one aim point a tick: the guns wait for the next
-			player.in_fire_starboard = false
-
-## Fire whichever side bears on an enemy; with none about, the mouse side.
-func _auto_fire() -> void:
-	player.in_fire_port = sim.auto_target(player, -1.0) != null
-	player.in_fire_starboard = sim.auto_target(player, 1.0) != null
-	if not player.in_fire_port and not player.in_fire_starboard and Input.is_action_just_pressed("fire"):
-		_taps["starboard" if cursor == Vector2.INF or sim.side_towards(player, cursor) > 0.0 else "port"] = true
+			player.in_volley = false # one aim point a tick
 
 func change_sail(by: int) -> void:
 	player.in_sail = clampi(player.in_sail + by, 0, 3)
+
+func toggle_guns() -> void:
+	player.in_guns_free = not player.in_guns_free
+	hud.toast("Guns firing freely" if player.in_guns_free else "Holding fire")
 
 func toggle_ammo() -> void:
 	player.in_ammo = ShipState.Ammo.CHAIN if player.in_ammo == ShipState.Ammo.ROUND else ShipState.Ammo.ROUND
@@ -193,8 +190,14 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT: # taps arrive here too
 		if event.pressed:
 			_pressed_at = Vector2.INF if aiming_guns or aiming_mortar else event.position
-		elif _pressed_at.distance_to(event.position) < 14.0:
+			_held_for = 0.0
+		elif (touch or not aiming_guns and _held_for <= HOLD and not _called_off) and _pressed_at.distance_to(event.position) < 14.0:
 			_pick_target(event.position)
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT: # a drag turns the camera
+		if event.pressed: _right_at = event.position
+		elif aiming_guns and _right_at.distance_to(event.position) < 14.0: _called_off = true
+	if event.is_action_pressed("admin"):
+		hud.toggle_admin()
 	if event.is_action_pressed("menu"):
 		hud.toggle_menu()
 	if event.is_action_pressed("port"):
@@ -298,7 +301,7 @@ func _draw_swarms(alpha: float) -> void:
 		var p: Vector2 = (b.prev as Vector2).lerp(b.pos, alpha)
 		if p.distance_squared_to(player.pos) > 400.0 * 400.0: # too far to see a ball
 			continue
-		mm.set_instance_transform(n, Transform3D(Basis().scaled(Vector3.ONE * (2.4 if b.radius > 0.0 else 1.0)), Vector3(p.x, lerpf(b.prev_h, b.h, alpha), p.y)))
+		mm.set_instance_transform(n, Transform3D(Basis().scaled(Vector3.ONE * (2.4 if b.radius > 0.0 else (1.5 if b.heavy else 1.0))), Vector3(p.x, lerpf(b.prev_h, b.h, alpha), p.y)))
 		n += 1
 		if n == mm.instance_count:
 			break

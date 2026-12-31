@@ -26,6 +26,8 @@ var in_reverse := false
 var in_fire_port := false
 var in_fire_starboard := false
 var in_ability := false
+var in_guns_free := false ## guns fire by themselves at whatever comes into range and arc
+var in_volley := false ## fire the volley at in_aim, or at the auto target when that is INF
 var in_aim := Vector2.INF ## world point, or INF for auto-aim
 var in_ammo := Ammo.ROUND
 var in_target := 0 ## ship the captain picked for auto-aim, or 0
@@ -35,6 +37,7 @@ var hp := 1.0
 var sail_hp := 1.0 ## 0..1
 var gun_clock := 0.0 ## seconds of loading done; runs double under Rapid Fire
 var ready_at: Array = [[], []] ## per side (0 port, 1 starboard), per gun stern to bow: gun_clock when loaded
+var volley_cd := 0.0
 var ability_cd := 0.0
 var ability_time := 0.0
 var alive := true
@@ -64,6 +67,7 @@ func setup(ship_id: String) -> void:
 	for guns: Array in ready_at:
 		guns.resize(int(def.guns))
 		guns.fill(0.0)
+	volley_cd = 0.0
 	ability_cd = 0.0
 	ability_time = 0.0
 	alive = true

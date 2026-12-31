@@ -44,6 +44,13 @@ func click(hold: float) -> void:
 		Input.parse_input_event(e)
 		await wait(hold if down else 0.1)
 
+func button(b: MouseButton, down: bool, then: float) -> void:
+	var e := InputEventMouseButton.new()
+	e.button_index = b; e.pressed = down
+	e.position = root.get_final_transform() * root.get_mouse_position(); e.global_position = e.position
+	Input.parse_input_event(e)
+	await wait(then)
+
 func click_ui(c: Control) -> void:
 	root.warp_mouse(c.get_global_rect().get_center()); await wait(0.1)
 	await click(0.1)
@@ -88,21 +95,34 @@ func run() -> void:
 		await key(KEY_RIGHT, 0.4)
 		await point(p.pos + p.starboard() * 40.0)
 		await press(KEY_E, true)
-		var held_ok: bool = p.loaded(1.0) == int(p.def.guns) and p.loaded(-1.0) == int(p.def.guns) and g.aiming_guns
+		var held_ok: bool = p.volley_cd == 0.0 and g.aiming_guns
 		await point(p.pos + p.starboard() * 40.0); await press(KEY_E, false)
-		var fired := p.loaded(1.0) == 0 and p.loaded(-1.0) == int(p.def.guns)
+		var fired := p.volley_cd > 0.0 and p.loaded(1.0) == int(p.def.guns)
+		p.volley_cd = 0.0
 		await press(KEY_E, true); await point(p.pos + p.forward() * 60.0); await press(KEY_E, false)
-		var blind_ok := p.loaded(-1.0) == int(p.def.guns)
-		await press(KEY_E, true); await point(p.pos - p.starboard() * 40.0); await press(KEY_E, false)
 		print("input: W sail %s, D steer %s, arrows camera %s" % [sail_ok, turn_ok, absf(g.rig.yaw - yaw0) > 0.2])
-		print("input: holding E waits %s, release fires starboard %s, blind spot holds fire %s, other side switches %s" % [held_ok, fired, blind_ok, p.loaded(-1.0) == 0])
-		p.setup("wayfarer")
-		await point(p.pos + p.starboard() * 40.0); await click(0.3)
-		var idle_ok := p.loaded(1.0) == 4 and p.loaded(-1.0) == 4
-		await press(KEY_E, true); await point(p.pos + p.starboard() * 40.0); await click(0.5)
-		var will_ok := p.loaded(1.0) == 0
-		p.setup("wayfarer"); await press(KEY_E, false)
-		print("input: left button alone holds fire %s, with E fires at will %s, then letting go does not fire again %s" % [idle_ok, will_ok, p.loaded(1.0) == 4])
+		print("input: holding E waits %s, release fires the volley and leaves the guns loaded %s, blind spot spends nothing %s" % [held_ok, fired, p.volley_cd == 0.0])
+		await point(p.pos + p.starboard() * 40.0); await click(0.08)
+		var idle_ok := p.volley_cd == 0.0
+		var still: float = g.rig._want_yaw
+		await point(p.pos - p.starboard() * 40.0); await click(0.6)
+		print("input: a quick click fires nothing %s, holding the button and letting go fires %s, camera stays put %s" % [idle_ok, p.volley_cd > 0.0, g.rig._want_yaw == still])
+		p.volley_cd = 0.0
+		await point(p.pos + p.starboard() * 40.0); await button(MOUSE_BUTTON_LEFT, true, 0.4)
+		await button(MOUSE_BUTTON_RIGHT, true, 0.05); await button(MOUSE_BUTTON_RIGHT, false, 0.2)
+		var off_ok: bool = not g.aiming_guns
+		await button(MOUSE_BUTTON_LEFT, false, 0.2)
+		print("input: a right click calls it off %s" % (off_ok and p.volley_cd == 0.0))
+		await key(KEY_SPACE, 0.1)
+		var none_ok := p.volley_cd == 0.0
+		var dummy := foe("wayfarer", p.starboard() * 40.0, p.heading)
+		await key(KEY_Q, 0.05); p.setup("wayfarer"); await wait(0.5)
+		var quiet := p.loaded(1.0) == 4 and not p.in_guns_free
+		await key(KEY_SPACE, 0.1)
+		var space_ok := p.volley_cd > 0.0 and p.loaded(1.0) == 4
+		await key(KEY_Q, 0.05); await wait(0.3)
+		print("input: Space without a target keeps the volley %s, with one fires it %s, Q holds fire %s, Q again lets the guns fire %s" % [none_ok, space_ok, quiet, p.loaded(1.0) < 4])
+		dummy.alive = false
 		p.in_sail = 2
 		await key(KEY_S, 0.1)
 		print("input: S reefs %s" % (p.in_sail == 1))
@@ -142,7 +162,7 @@ func run() -> void:
 		refit("majesty"); await point(p.pos + p.starboard().rotated(-0.62) * 60.0); await snap("aim_part")
 		await press(KEY_E, false); await wait(0.2); await snap("aim_part_fired")
 		refit("resolve")
-		g.fire_port = true; await wait(0.4); g.fire_port = false; await snap("aim_reload")
+		p.volley_cd = 6.0; await press(KEY_E, true); await point(a1.pos); await snap("aim_reload"); g._called_off = true; await press(KEY_E, false)
 		g.rig.set_view(1.6, 34, 90); await wait(0.6); await snap("aim_low")
 		refit("anvil"); p.ability_cd = 0.0
 		g.rig.set_view(0.6, 55, 170)
@@ -163,7 +183,7 @@ func run() -> void:
 			g.guide.look = i + 1
 			await point(p.pos + p.starboard().rotated(0.12) * 62.0); await wait(0.1); await snap("look%d_hit" % (i + 1))
 			await point(p.pos + p.starboard().rotated(-0.60) * 60.0); await wait(0.1); await snap("look%d_part" % (i + 1))
-		g._aim_spent = true
+		g._called_off = true
 		await press(KEY_E, false); mark.alive = false
 	if want("target"):
 		refit("resolve"); place(Vector2(-60, 20), 0.3); p.in_sail = 2; p.speed = 8.0; sky(10.0, 0.0)
@@ -175,7 +195,7 @@ func run() -> void:
 		var picked: bool = p.in_target == far_one.id and g.sim.auto_target(p, 1.0) == far_one
 		await snap("target")
 		await point(p.pos + p.forward() * 45.0); await click(0.1)
-		print("input: click picks the far ship %s, click on water clears %s, no shot fired %s" % [picked, p.in_target == 0, p.loaded(1.0) == int(p.def.guns)])
+		print("input: click picks the far ship %s, click on water clears %s, no volley fired %s" % [picked, p.in_target == 0, p.volley_cd == 0.0])
 		near_one.alive = false; far_one.alive = false
 	if want("foam"): # the collar must stream aft: compare frames
 		refit("wayfarer"); place(Vector2(-60, 20), 0.3); p.in_sail = 3; p.speed = 11.0; sky(10.0, 0.0)
@@ -202,21 +222,18 @@ func run() -> void:
 		g.rig.set_view(0.6, 50, 105)
 		await wait(1.2)
 		for s: ShipState in [a, b]: s.in_fire_port = true; s.in_fire_starboard = true
-		g.fire_port = true; g.fire_starboard = true
+		await point(a.pos); await click(0.3)
 		await wait(0.55); await snap("battle1")
 		await wait(0.75); await snap("battle2")
 		a.hp = 1.0
 		await wait(6.6); await snap("battle3")
-		g.fire_port = false; g.fire_starboard = false
 	if want("guns"):
 		refit("resolve"); place(Vector2(-40, 30), 0.1); p.in_sail = 2; p.speed = 8.0
 		var c := foe("wayfarer", Vector2(8, 26), 0.1); c.in_sail = 2; c.speed = 8.0
 		g.rig.set_view(0.5, 42, 58)
 		await wait(1.0)
-		g.fire_starboard = true
 		for i in 4:
 			await wait(0.22); await snap("guns%d" % i)
-		g.fire_starboard = false
 	if want("fleet"):
 		place(Vector2(-50, 10), 0.6); p.in_sail = 2; g.sim.wind_to = 0.6
 		var x := 0
@@ -249,6 +266,17 @@ func run() -> void:
 		await press(KEY_ESCAPE, true); await press(KEY_ESCAPE, false)
 		await wait(0.3)
 		print("input: Esc opens the menu %s, world waits %s, dropdown sets the look %s, Esc closes and sails on %s" % [opened, paused, g.guide.look == 2, not g.hud.menu_open() and p.pos != stood])
+	if want("admin"):
+		var gold: int = p.gold
+		var xp: int = p.xp
+		await key(KEY_F1, 0.05); await wait(0.2)
+		var up: bool = g.hud.menu_open()
+		for b: Button in g.hud._admin.find_children("*", "Button", true, false):
+			if b.text in ["+1000", "+500"]: await click_ui(b)
+		await snap("admin")
+		var given: bool = p.gold == gold + 1000 and p.xp == xp + 500
+		await key(KEY_ESCAPE, 0.05); await wait(0.1)
+		print("input: F1 opens the admin panel %s, buttons give gold and XP %s, Esc closes it %s" % [up, given, not g.hud.panel_open()])
 	if want("port"):
 		place(g.sim.map.ports[0].pos, 1.0); p.gold = 1200; p.xp = 200; p.in_sail = 0; p.speed = 0.0
 		await wait(0.4); g.hud.toggle_port(); await wait(0.3); await snap("port"); g.hud.toggle_port()
