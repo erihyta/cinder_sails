@@ -48,6 +48,9 @@ const RAM := 0.0006 ## damage = this * hull of the rammer * closing speed square
 const RAM_MOST := 0.6 ## one ram never takes more than this share of a hull
 const RAM_BACK := 0.5 ## share of the damage the rammer takes (without a ram fitted)
 const RAM_AGAIN := 2.0 ## seconds before the same two ships can ram again
+const LINE_GAP := 12.0 ## Fire chain: metres between its three patches
+const LINE_RADIUS := 7.0
+const FOLLOW := 16.0 ## m/s, how fast fog keeps up with a Fog bell
 const SEE_CLOSE := 15.0 ## metres of water between two ships at which fog no longer hides them
 
 var map: WorldMap
@@ -158,7 +161,9 @@ func step() -> void:
 ## What the ship would reach on this heading. At Ramming Speed all sail is set.
 func top_speed(s: ShipState, dashing: bool) -> float:
 	var d := s.def
-	var eff := Sailing.efficiency(Sailing.off_wind_degrees(s.heading, wind_to), Sailing.square_share(d.rig))
+	var off := Sailing.off_wind_degrees(s.heading, wind_to)
+	var eff := Sailing.efficiency(off, Sailing.square_share(d.rig))
+	eff *= 1.0 + float(d.downwind) * smoothstep(100.0, 130.0, off) + float(d.upwind) * (1.0 - smoothstep(60.0, 85.0, off))
 	if dashing:
 		eff = maxf(eff, DASH_WIND) * DASH_SPEED
 	var load_factor := 1.0 - 0.12 * float(s.cargo_used()) / maxf(1.0, d.cargo)
@@ -185,6 +190,13 @@ func _move(s: ShipState, dt: float) -> void:
 	# Ships need way on to answer the helm, and turn a little tighter under less sail.
 	var way := 0.32 + 0.68 * clampf(absf(s.speed) / (float(d.speed) * 0.5), 0.0, 1.0)
 	var turn := deg_to_rad(float(d.turn)) * way * (0.82 if sail == 3 else 1.0)
+	var hooked := s.in_anchor and float(d.anchor) > 0.0 and s.speed > 2.0 and absf(s.rudder) > 0.2 and not dashing
+	if hooked:
+		turn *= 1.0 + float(d.anchor)
+		s.speed *= 1.0 - 0.55 * dt
+		if not s.anchored:
+			events.append({ type = "anchor", ship = s.id })
+	s.anchored = hooked
 	s.heading = wrapf(s.heading + (s.rudder * turn + s.spin) * dt, -PI, PI)
 	s.spin *= exp(-2.0 * dt)
 	s.speed *= 1.0 - 0.22 * absf(s.rudder) * dt
@@ -264,8 +276,8 @@ func _bump(a: ShipState, b: ShipState, at_a: Vector2, at_b: Vector2, n: Vector2,
 	var foes := a.hostile_to(b)
 	var qa := ram_square(a, b, at_a, n) if foes else 0.0
 	var qb := ram_square(b, a, at_b, -n) if foes else 0.0
-	var ha := RAM * float(a.def.hp) * closing * closing * qa
-	var hb := RAM * float(b.def.hp) * closing * closing * qb
+	var ha := RAM * float(a.def.hp) * closing * closing * qa * (1.0 + float(a.def.ram))
+	var hb := RAM * float(b.def.hp) * closing * closing * qb * (1.0 + float(b.def.ram))
 	var dash_a := float(BARRELS[Barrel.RAM].power) if a.dash > 0.0 else 1.0
 	var dash_b := float(BARRELS[Barrel.RAM].power) if b.dash > 0.0 else 1.0
 	a.speed *= lerpf(0.75, 0.3, qa)
@@ -274,8 +286,8 @@ func _bump(a: ShipState, b: ShipState, at_a: Vector2, at_b: Vector2, n: Vector2,
 	if qb > 0.0: b.dash = 0.0
 	if qa > 0.0: _knock(a, b, at_b, n, closing * qa)
 	if qb > 0.0: _knock(b, a, at_a, -n, closing * qb)
-	var to_b := minf(ha * dash_a + hb * RAM_BACK, float(b.def.hp) * RAM_MOST)
-	var to_a := minf(hb * dash_b + ha * RAM_BACK, float(a.def.hp) * RAM_MOST)
+	var to_b := minf(ha * dash_a + hb * float(b.def.ram_back), float(b.def.hp) * RAM_MOST)
+	var to_a := minf(hb * dash_b + ha * float(a.def.ram_back), float(a.def.hp) * RAM_MOST)
 	var was_a := a.hp
 	var was_b := b.hp
 	if to_b > 0.0: _damage(b, to_b, 0.06 * qa, a.id)
@@ -317,6 +329,7 @@ func _timers(s: ShipState, dt: float) -> void:
 		s.ability_time = maxf(0.0, s.ability_time - dt)
 		if s.def.ability == "repair_crew":
 			s.hp = minf(s.def.hp, s.hp + float(s.def.hp) * 0.25 / 8.0 * dt)
+	s.hp = minf(s.def.hp, s.hp + float(s.def.hp) * float(s.def.mend) / 60.0 * dt)
 	if s.since_hit > 8.0:
 		s.sail_hp = minf(1.0, s.sail_hp + 0.03 * dt)
 		s.hp = minf(s.def.hp, s.hp + float(s.def.hp) * 0.004 * dt)
@@ -385,7 +398,7 @@ func auto_target(s: ShipState, side: float) -> ShipState:
 		if o.alive and s.hostile_to(o):
 			var to := o.pos - s.pos
 			var dist := to.length()
-			if dist > float(s.def.range) or absf(beam.angle_to(to)) >= TRAVERSE or not can_see(s, o):
+			if dist > float(s.def.range) or absf(beam.angle_to(to)) >= float(s.def.traverse) or not can_see(s, o):
 				continue
 			if o.id == s.in_target:
 				return o
@@ -409,7 +422,7 @@ func _lay(s: ShipState, side: float, along: float, aim: Vector2) -> Vector2:
 
 ## Whether this gun can swing far enough to fire at this point.
 func gun_bears(s: ShipState, side: float, along: float, aim: Vector2) -> bool:
-	return absf(_lay(s, side, along, aim).x) <= TRAVERSE
+	return absf(_lay(s, side, along, aim).x) <= float(s.def.traverse)
 
 func _muzzle(s: ShipState, side: float, along: float) -> Vector2:
 	return s.pos + s.forward() * along * float(s.def.length) * BATTERY + s.starboard() * side * float(s.def.beam) * 0.5
@@ -435,7 +448,7 @@ func _fire_queue(dt: float) -> void:
 		elif target == null and s.in_aim != Vector2.INF and (s.in_fire_starboard if q.side > 0.0 else s.in_fire_port):
 			q.aim = s.in_aim # fire at will follows the cursor
 		var lay := _lay(s, q.side, q.along, q.aim)
-		var dir := beam.rotated(clampf(lay.x, -TRAVERSE, TRAVERSE) + rng.randfn(0.0, 0.022))
+		var dir := beam.rotated(clampf(lay.x, -float(s.def.traverse), float(s.def.traverse)) + rng.randfn(0.0, 0.022))
 		var dist := clampf(lay.y * rng.randf_range(0.94, 1.06), 14.0, s.def.range)
 		var height := _muzzle_height(s)
 		_shoot(s, from, dir, dist, BALL_SPEED, height, dist * BALL_ARC, s.def.ball, 0.0, int(q.ammo))
@@ -629,8 +642,16 @@ func _light(b: Dictionary) -> void:
 	var kind: String = BARRELS[b.barrel].id
 	events.append({ type = "light", kind = kind, pos = b.pos })
 	var thrower: ShipState = ships.get(b.owner)
-	if map.height_at(b.pos) < 0.0 and thrower != null:
-		zones.append({ id = _next_id, kind = kind, owner = b.owner, pirate = thrower.faction == ShipState.Faction.PIRATE, pos = b.pos, prev = b.pos, radius = b.radius, left = BARRELS[b.barrel].life, power = b.dmg })
+	if thrower == null:
+		return
+	var life := float(BARRELS[b.barrel].life) * (1.0 + float(thrower.def.brew))
+	var follow: int = thrower.id if kind == "fog" and thrower.def.fog_follows > 0.0 else 0
+	var line: bool = kind == "fire" and thrower.def.fire_line > 0.0
+	for along: float in ([-LINE_GAP, 0.0, LINE_GAP] if line else [0.0]):
+		var at: Vector2 = b.pos + (b.dir as Vector2).orthogonal() * along
+		if map.height_at(at) >= 0.0:
+			continue
+		zones.append({ id = _next_id, kind = kind, follow = follow, owner = b.owner, pirate = thrower.faction == ShipState.Faction.PIRATE, pos = at, prev = at, radius = LINE_RADIUS if line else float(b.radius), left = life, power = b.dmg })
 		_next_id += 1
 
 ## Whether any part of the hull is in the patch.
@@ -658,7 +679,10 @@ func _zones(dt: float) -> void:
 		var z := zones[i]
 		z.left -= dt
 		z.prev = z.pos
-		if z.kind != "repair":
+		var leader: ShipState = ships.get(z.get("follow", 0))
+		if leader != null and leader.alive:
+			z.pos = (z.pos as Vector2).move_toward(leader.pos, FOLLOW * dt)
+		elif z.kind != "repair":
 			z.pos += Vector2.from_angle(wind_to) * wind_strength * DRIFT * dt
 		if z.left <= 0.0 or z.kind == "fire" and map.height_at(z.pos) > 0.0:
 			zones.remove_at(i)
@@ -674,6 +698,8 @@ func _zones(dt: float) -> void:
 				s.burn = BURN_AFTER
 				s.burn_rate = z.power
 				s.burn_by = z.owner
+				if s.def.douses > 0.0:
+					z.left -= 5.0 * dt
 			elif z.pirate == (s.faction == ShipState.Faction.PIRATE):
 				mend = maxf(mend, z.power) # two patches mend no faster than one
 		if mend > 0.0:
@@ -712,8 +738,10 @@ func _damage(s: ShipState, amount: float, sail: float, by: int, burning := false
 		s.since_hit = 0.0
 	if s.ability_time > 0.0 and s.def.ability == "brace":
 		amount *= 0.4
+	if burning:
+		amount *= 1.0 - float(s.def.fire_guard)
 	s.hp -= amount
-	s.sail_hp = maxf(0.0, s.sail_hp - sail)
+	s.sail_hp = maxf(0.0, s.sail_hp - sail * (1.0 - float(s.def.sail_guard)))
 	if s.hp <= 0.0:
 		_sink(s)
 
@@ -809,6 +837,50 @@ func pick_barrel(s: ShipState, slot: int, kind: int) -> bool:
 		return false
 	carry(s, slot, kind)
 	return true
+
+func port_number(port: Dictionary) -> int:
+	return map.ports.find_custom(func(p: Dictionary) -> bool: return p.name == port.name)
+
+## The next grade of an item costs its price less that of the one you have, and replaces it.
+func gear_cost(s: ShipState, id: String) -> int:
+	var have := int(s.gear_owned.get(id, 0))
+	return Gear.price(id, have + 1) - Gear.price(id, have)
+
+func buy_gear(s: ShipState, id: String) -> bool:
+	var port := port_in_reach(s)
+	var have := int(s.gear_owned.get(id, 0))
+	if port.is_empty() or not Gear.ITEMS.has(id) or have >= Gear.sold_at(port_number(port), id) or s.gold < gear_cost(s, id):
+		return false
+	s.gold -= gear_cost(s, id)
+	s.gear_owned[id] = have + 1
+	if not s.gear.has(Gear.ITEMS[id].place): # an empty place gets it at once
+		s.gear[Gear.ITEMS[id].place] = id
+	s.refit()
+	return true
+
+## Fits an item the captain owns, or takes it off if it is fitted. Free, in port. Refused
+## when the cargo would no longer fit.
+func fit_gear(s: ShipState, id: String) -> bool:
+	if port_in_reach(s).is_empty() or not s.gear_owned.has(id):
+		return false
+	var before := s.gear.duplicate()
+	var place: String = Gear.ITEMS[id].place
+	if s.gear.get(place, "") == id:
+		s.gear.erase(place)
+	else:
+		s.gear[place] = id
+	s.refit()
+	if s.cargo_used() > int(s.def.cargo):
+		s.gear = before
+		s.refit()
+		return false
+	return true
+
+## Admin only: every item in its best grade.
+func grant_gear(s: ShipState) -> void:
+	for id: String in Gear.ITEMS:
+		s.gear_owned[id] = Gear.top_grade(id)
+	s.refit()
 
 func buy_ship(s: ShipState, ship_id: String) -> bool:
 	if port_in_reach(s).is_empty() or not ShipCatalog.has(ship_id) or s.def.id == ship_id:

@@ -57,6 +57,16 @@ func click_ui(c: Control) -> void:
 	root.warp_mouse(c.get_global_rect().get_center()); await wait(0.1)
 	await click(0.1)
 
+## Presses the first button of the port screen with this text; by signal when there is no mouse.
+func ui(text: String) -> void:
+	for b: Button in g.hud._body.find_children("*", "Button", true, false):
+		if b.text == text:
+			if DisplayServer.get_name() == "headless": b.pressed.emit()
+			else: await click_ui(b)
+			await wait(0.2)
+			return
+	print("no button ", text)
+
 func want(n: String) -> bool:
 	return only.is_empty() or only.has(n)
 
@@ -277,6 +287,17 @@ func run() -> void:
 		place(Vector2(-60, 20), 0.3); p.barrel_cd[4] = 0.0; await key(KEY_1, 0.08); await wait(4.6); await snap("ram_miss")
 		print("input: a tap charges at once, a miss shivers %s" % (p.shiver > 0.0))
 		p.in_guns_free = true
+	if want("anchor"):
+		refit("resolve"); place(Vector2(-60, 20), 0.3); g.sim.grant_gear(p); p.in_sail = 3; p.speed = 11.0; sky(10.0, 0.0)
+		p.gear = { Bow = "bow_anchor", Charm = "fire_chain" }; p.refit(); p.barrels = [1, 0, 2, 3, 4] as Array[int]
+		g.rig.set_view(0.6, 50, 110); await wait(0.4)
+		var from: float = p.heading
+		await press(KEY_D, true); await press(KEY_SPACE, true); await wait(0.9); await snap("anchor")
+		print("input: Space swings on the anchor %s (%.1f rad)" % [p.anchored, angle_difference(from, p.heading)])
+		await press(KEY_SPACE, false); await press(KEY_D, false)
+		root.warp_mouse(g.rig.cam.unproject_position(Vector3(p.pos.x - 30, 0, p.pos.y + 20))); await press(KEY_1, true); await snap("chain_aim")
+		await press(KEY_1, false); await wait(2.0); await snap("chain")
+		p.gear = {}; p.gear_owned = {}; p.refit()
 	if want("admin"):
 		var gold: int = p.gold
 		var xp: int = p.xp
@@ -290,10 +311,22 @@ func run() -> void:
 		print("input: F1 opens the admin panel %s, buttons give gold and XP %s, Esc closes it %s" % [up, given, not g.hud.panel_open()])
 	if want("port"):
 		place(g.sim.map.ports[0].pos, 1.0); p.gold = 1200; p.xp = 200; p.in_sail = 0; p.speed = 0.0
+		p.gear = {}; p.gear_owned = {}; p.refit()
 		await wait(0.4); g.hud.toggle_port(); await wait(0.3); await snap("port")
-		var pick: Button = g.hud._body.find_children("*", "Button", true, false).filter(func(b: Button) -> bool: return b.text == "Fog")[0]
-		await click_ui(pick); await wait(0.2); await snap("port2")
-		print("input: port puts fog in slot 1 %s" % (p.barrels[0] == 3)); g.hud.toggle_port()
+		await ui("Shipyard"); await snap("port_yard")
+		await ui("Skills"); await snap("port_skills"); await ui("Fog")
+		print("input: port puts fog in slot 1 %s" % (p.barrels[0] == 3))
+		await ui("Gear")
+		await ui("Buy  250 g"); await ui("Fine  450 g")
+		print("input: port sells gear %s, better grade %s" % [p.gear.get("Guns") == "long_guns", p.gear_owned.get("long_guns") == 2])
+		await snap("port_gear")
+		var saved: Dictionary = JSON.parse_string(JSON.stringify({ gear = p.gear, gear_owned = p.gear_owned }))
+		saved.gear_owned.nonsense = 2.0; saved.gear.Hull = "oak_ribs"
+		p.gear = {}; p.gear_owned = {}; g._load_gear(saved); p.refit()
+		print("input: gear survives saving %s" % (p.gear == { Guns = "long_guns" } and p.gear_owned == { long_guns = 2 }))
+		await ui("Take off")
+		print("input: gear comes off %s" % p.gear.is_empty())
+		g.hud.toggle_port()
 	if want("big"):
 		refit("colossus"); place(Vector2(-60, 20), 0.3); p.in_sail = 3; p.speed = 7.0
 		foe("majesty", Vector2(20, 50), 0.3, ShipState.Faction.PLAYER).in_sail = 3

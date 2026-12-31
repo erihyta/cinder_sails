@@ -33,6 +33,8 @@ var _menu: Control
 var _full: CheckButton
 var _admin: Control
 var _purse: Label
+var _tab := "Market" ## page of the port screen
+var _drop: Button ## touch button of the bow anchor
 var _throws: Array[Button] = [] ## touch buttons of the barrel slots
 
 func setup(g: Node3D) -> void:
@@ -48,7 +50,7 @@ func setup(g: Node3D) -> void:
 	_prompt.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 206)
 	_panel = PanelContainer.new()
 	_panel.visible = false
-	_panel.custom_minimum_size = Vector2(900, 0)
+	_panel.custom_minimum_size = Vector2(1400, 0) # as wide as the widest page, so the tabs stay put
 	var solid := theme.get_stylebox("panel", "PanelContainer").duplicate() as StyleBoxFlat
 	solid.bg_color.a = 0.95
 	_panel.add_theme_stylebox_override("panel", solid)
@@ -90,7 +92,9 @@ func _process(delta: float) -> void:
 	if port_open() and port.is_empty():
 		_panel.visible = false
 	if port_open():
-		_panel.position = (size - _panel.size) * 0.5
+		_panel.position = Vector2((size.x - _panel.size.x) * 0.5, maxf(0.0, (size.y - 700.0) * 0.5))
+	if _drop != null:
+		_drop.visible = game.player.def.anchor > 0.0
 	for i in _throws.size():
 		_throws[i].visible = i < game.player.slots
 		_throws[i].text = BARREL_SHORT[game.player.barrels[i]]
@@ -190,6 +194,8 @@ func _gunnery(c: Vector2) -> void:
 	var p: ShipState = game.player
 	_card(Rect2(c - Vector2(300, 118), Vector2(600, 174)))
 	_text(c + Vector2(0, -54), "Guns free  [Q]" if p.in_guns_free else "Holding fire  [Q]", 17, PAPER if p.in_guns_free else RED.lightened(0.25), BOLD, 0.5)
+	if p.def.anchor > 0.0:
+		_text(c + Vector2(-194, -54), "Bow anchor  [Space]", 17, GREEN if p.anchored else GOLD, BOLD, 0.5)
 	var carried := p.carried()
 	for i in carried.size():
 		var b: Dictionary = SimWorld.BARRELS[carried[i]]
@@ -368,6 +374,10 @@ func _make_admin() -> void:
 		_label(line, kind, 21, PAPER, true)
 		for n: int in ([-1000, 100, 1000, 10000] if kind == "Gold" else [-100, 100, 500, 5000]):
 			_button(line, "%+d" % n, true, _give.bind(n if kind == "Gold" else 0, n if kind == "XP" else 0), false)
+	_button(rows, "All gear, best grade", true, func() -> void:
+		game.sim.grant_gear(game.player)
+		game._save_captain()
+		_count_purse(), false)
 	_button(rows, "Close  [F1]", true, toggle_admin, false)
 
 func _give(gold: int, xp: int) -> void:
@@ -409,7 +419,21 @@ func _fill_port() -> void:
 	_button(head, "Repair  %d g" % cost if cost > 0 else "Hull sound", cost > 0 and p.gold >= cost, func() -> void: sim.repair(p))
 	_button(head, "Set sail  [F]", true, toggle_port, false)
 
-	_label(_body, "Market", 23, GOLD)
+	var tabs := HBoxContainer.new()
+	tabs.add_theme_constant_override("separation", 8)
+	_body.add_child(tabs)
+	for t: String in ["Market", "Shipyard", "Skills", "Gear"]:
+		var b := _button(tabs, t, t != _tab, func() -> void: _tab = t)
+		b.custom_minimum_size.x = 130
+		b.add_theme_color_override("font_disabled_color", GOLD)
+	match _tab:
+		"Market": _fill_market(p, sim, port)
+		"Shipyard": _fill_yard(p, sim)
+		"Skills": _fill_skills(p, sim)
+		"Gear": _fill_gear(p, sim, port)
+	_panel.reset_size()
+
+func _fill_market(p: ShipState, sim: SimWorld, port: Dictionary) -> void:
 	var grid := GridContainer.new()
 	grid.columns = 7
 	grid.add_theme_constant_override("h_separation", 12)
@@ -426,7 +450,7 @@ func _fill_port() -> void:
 		_button(grid, "Sell 5", p.cargo.get(g, 0) > 0, func() -> void: sim.trade(p, g, -5))
 		_button(grid, "Sell all", p.cargo.get(g, 0) > 0, func() -> void: sim.trade(p, g, -9999))
 
-	_label(_body, "Skills", 23, GOLD)
+func _fill_skills(p: ShipState, sim: SimWorld) -> void:
 	var racks := GridContainer.new()
 	racks.columns = SimWorld.BARRELS.size() + 1
 	racks.add_theme_constant_override("h_separation", 12)
@@ -440,8 +464,10 @@ func _fill_port() -> void:
 			if here: b.add_theme_color_override("font_disabled_color", GOLD)
 	if p.slots < 3:
 		_label(_body, "Ships of tier %d carry one more kind." % (3 if p.slots == 1 else 5), 18, DIM)
+	for kind in SimWorld.BARRELS.size():
+		_label(_body, "%s   %s" % [skill_name(kind), BARREL_ABOUT[kind]], 18, PAPER if p.carries(kind) else DIM)
 
-	_label(_body, "Shipyard", 23, GOLD)
+func _fill_yard(p: ShipState, sim: SimWorld) -> void:
 	var ships := GridContainer.new()
 	ships.columns = 4
 	ships.add_theme_constant_override("h_separation", 16)
@@ -456,7 +482,53 @@ func _fill_port() -> void:
 			_button(ships, "%d XP needed" % d.xp, false, Callable())
 		else:
 			_button(ships, "%d g" % d.cost if int(d.cost) > 0 else "Take", p.gold >= int(d.cost) and p.cargo_used() <= int(d.cargo), func() -> void: sim.buy_ship(p, d.id))
-	_panel.reset_size()
+
+## Six places in two columns. Every row: what it is, what it does, and what can be done here.
+func _fill_gear(p: ShipState, sim: SimWorld, port: Dictionary) -> void:
+	var here := sim.port_number(port)
+	var trades: Array = Gear.TRADES[here % Gear.TRADES.size()]
+	_label(_body, "%s sells every grade of: %s. Gear is yours for good and fits any ship; changing it is free." % [port.name, ", ".join(trades).to_lower()], 18, DIM)
+	var columns := GridContainer.new()
+	columns.columns = 2
+	columns.add_theme_constant_override("h_separation", 34)
+	columns.add_theme_constant_override("v_separation", 8)
+	_body.add_child(columns)
+	for place in Gear.PLACES:
+		var card := VBoxContainer.new()
+		card.add_theme_constant_override("separation", 3)
+		card.custom_minimum_size.x = 660
+		columns.add_child(card)
+		_label(card, place, 23, GOLD)
+		for id: String in Gear.ITEMS:
+			if Gear.ITEMS[id].place == place:
+				_gear_row(card, p, sim, here, id)
+
+func _gear_row(card: Control, p: ShipState, sim: SimWorld, here: int, id: String) -> void:
+	var have := int(p.gear_owned.get(id, 0))
+	var on: bool = p.gear.get(Gear.ITEMS[id].place, "") == id
+	var line := HBoxContainer.new()
+	line.add_theme_constant_override("separation", 8)
+	line.custom_minimum_size.y = 33
+	card.add_child(line)
+	var words := VBoxContainer.new()
+	words.add_theme_constant_override("separation", -5)
+	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	line.add_child(words)
+	_label(words, Gear.title(id, have), 19, GOLD if on else (PAPER if have > 0 else DIM))
+	_label(words, Gear.about(id, have), 15, DIM)
+	if have < Gear.top_grade(id):
+		var cost := sim.gear_cost(p, id)
+		if have < Gear.sold_at(here, id):
+			var b := _button(line, "%s  %d g" % ["Buy" if have == 0 else Gear.GRADES[have], cost], p.gold >= cost, func() -> void: sim.buy_gear(p, id))
+			b.tooltip_text = "%s: %s" % [Gear.title(id, have + 1), Gear.about(id, have + 1)]
+		else:
+			for i in sim.map.ports.size():
+				if Gear.sold_at(i, id) > have:
+					_label(line, "%s at %s" % ["sold" if have == 0 else "better", sim.map.ports[i].name], 16, Color(DIM, 0.7))
+					break
+	if have > 0:
+		_button(line, "Take off" if on else "Fit", true, func() -> void:
+			if not sim.fit_gear(p, id): toast("Too much cargo aboard for that"))
 
 func _label(to: Control, text: String, px: int, col: Color, grow := false) -> void:
 	var l := Label.new()
@@ -529,4 +601,5 @@ func _touch_controls() -> void:
 	add.call("Guns", Vector2(-136, -124), br, func() -> void: game.toggle_guns())
 	for i in 3:
 		_throws.append(add.call("", Vector2(-384, -124 - i * 104), br, func() -> void: game.throw_slot(i)))
+	_drop = add.call("Anchor", Vector2(-260, -332), br, func() -> void: game.anchor = true, func() -> void: game.anchor = false)
 	add.call("Menu", Vector2(-260, -228), br, toggle_menu)

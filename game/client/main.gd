@@ -15,6 +15,7 @@ var low := OS.has_feature("mobile") or OS.get_cmdline_user_args().has("low") ## 
 var touch := DisplayServer.is_touchscreen_available()
 var steer := 0.0 ## from the touch controls
 var ability := false
+var anchor := false
 var cursor := Vector2.INF ## the mouse on the sea; INF on touchscreens
 var aiming_mortar := false
 var aiming_barrel := -1 ## index into SimWorld.BARRELS while the key of its slot is held
@@ -49,7 +50,7 @@ func _enter_tree() -> void:
 	_bind("sail_up", [KEY_W]); _bind("sail_down", [KEY_S])
 	_bind("left", [KEY_A]); _bind("right", [KEY_D])
 	_bind("range", [KEY_E]); _bind("hold_fire", [KEY_Q])
-	_bind("barrel0", [KEY_1]); _bind("barrel1", [KEY_2]); _bind("barrel2", [KEY_3]); _bind("ability", [KEY_SHIFT]); _bind("ammo", [KEY_R]); _bind("port", [KEY_F]); _bind("menu", [KEY_ESCAPE]); _bind("admin", [KEY_F1])
+	_bind("barrel0", [KEY_1]); _bind("barrel1", [KEY_2]); _bind("barrel2", [KEY_3]); _bind("anchor", [KEY_SPACE]); _bind("ability", [KEY_SHIFT]); _bind("ammo", [KEY_R]); _bind("port", [KEY_F]); _bind("menu", [KEY_ESCAPE]); _bind("admin", [KEY_F1])
 	_bind("cam_left", [KEY_LEFT, KEY_Z]); _bind("cam_right", [KEY_RIGHT, KEY_C])
 
 func _bind(action: String, keys: Array) -> void:
@@ -136,6 +137,7 @@ func _read_input(delta: float) -> void:
 	player.in_rudder = 0.0 if busy else clampf(Input.get_axis("left", "right") + steer, -1.0, 1.0)
 	player.in_reverse = Input.is_action_pressed("sail_down") and player.in_sail == 0 and not busy
 	player.in_ability = false
+	player.in_anchor = (Input.is_action_pressed("anchor") or anchor) and not busy
 	player.in_barrel = -1
 	player.in_aim = Vector2.INF
 	aiming_mortar = false
@@ -321,6 +323,12 @@ func _drain_events() -> void:
 					var at: Vector2 = sim.ships[e.ship].pos
 					Fx.play("splash", _on_sea(at), 2.4)
 					_ring(at, 12.0, 2.4)
+			"anchor":
+				if near and sim.ships.has(e.ship):
+					var bow: ShipState = sim.ships[e.ship]
+					var at: Vector2 = bow.pos + bow.forward() * float(bow.def.length) * 0.5
+					Fx.play("splash", _on_sea(at), 1.6)
+					_ring(at, 6.0, 2.4)
 			"shiver":
 				if e.ship == player.id: hud.toast("Missed! The sails shiver")
 			"bump", "ground":
@@ -528,7 +536,19 @@ func _save_captain() -> void:
 		return
 	var f := FileAccess.open(SAVE, FileAccess.WRITE)
 	if f != null:
-		f.store_string(JSON.stringify({ ship = player.def.id, gold = player.gold, xp = player.xp, cargo = player.cargo, barrels = player.barrels }))
+		f.store_string(JSON.stringify({ ship = player.def.id, gold = player.gold, xp = player.xp, cargo = player.cargo, barrels = player.barrels, gear = player.gear, gear_owned = player.gear_owned, version = 1 }))
+
+## Saves from before gear existed simply have none. Anything unknown is dropped.
+func _load_gear(d: Dictionary) -> void:
+	var owned: Dictionary = d.gear_owned if d.get("gear_owned") is Dictionary else {}
+	var fitted: Dictionary = d.gear if d.get("gear") is Dictionary else {}
+	for id: String in owned:
+		if Gear.ITEMS.has(id) and int(owned[id]) > 0:
+			player.gear_owned[id] = mini(int(owned[id]), Gear.top_grade(id))
+	for place: String in fitted:
+		var id := str(fitted[place])
+		if player.gear_owned.has(id) and Gear.ITEMS[id].place == place:
+			player.gear[place] = id
 
 func _load_captain() -> void:
 	for a in OS.get_cmdline_user_args():
@@ -538,6 +558,7 @@ func _load_captain() -> void:
 		return
 	var d: Variant = JSON.parse_string(FileAccess.get_file_as_string(SAVE))
 	if d is Dictionary and ShipCatalog.has(str(d.get("ship", ""))):
+		_load_gear(d)
 		player.setup(d.ship)
 		player.gold = int(d.get("gold", 0))
 		player.xp = int(d.get("xp", 0))

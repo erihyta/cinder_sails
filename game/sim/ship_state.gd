@@ -6,7 +6,7 @@ enum Faction { PLAYER, MERCHANT, PIRATE }
 enum Ammo { ROUND, CHAIN }
 
 var id := 0
-var def: Dictionary
+var def: Dictionary ## the catalog's numbers with the gear worked in, see Gear.fit
 var faction := Faction.PIRATE
 var captain := ""
 
@@ -31,6 +31,7 @@ var in_aim := Vector2.INF ## world point for the mortar, or INF to let the gunne
 var in_barrel := -1 ## barrel to throw now, an index into SimWorld.BARRELS; must be one of `carried`
 var in_throw := Vector2.INF ## where to, or INF to let the crew choose
 var in_ammo := Ammo.ROUND
+var in_anchor := false ## hold the bow anchor down, if one is fitted
 var in_target := 0 ## ship the captain picked for auto-aim, or 0
 
 # Condition
@@ -46,6 +47,7 @@ var mending := false ## lies in a friendly repair patch
 var dash := 0.0 ## seconds of Ramming Speed left
 var shiver := 0.0 ## seconds the sails shiver after a dash that hit nobody
 var spin := 0.0 ## radians a second a ram still turns the ship
+var anchored := false ## swinging round the bow anchor
 var burn := 0.0 ## seconds the ship still burns
 var burn_rate := 0.0 ## hull lost a second meanwhile
 var burn_by := 0
@@ -60,6 +62,8 @@ var ground_cd := 0.0
 var gold := 0
 var xp := 0
 var cargo := {}
+var gear := {} ## place -> item fitted
+var gear_owned := {} ## item -> grade 1..3
 
 # AI
 var ai := false
@@ -72,7 +76,7 @@ var ai_ram := 0.0 ## seconds left to line up a ram
 var ai_lost := 0.0 ## seconds since then
 
 func setup(ship_id: String) -> void:
-	def = ShipCatalog.by_id(ship_id)
+	def = Gear.fit(ShipCatalog.by_id(ship_id), gear, gear_owned)
 	hp = def.hp
 	sail_hp = 1.0
 	gun_clock = 0.0
@@ -87,10 +91,17 @@ func setup(ship_id: String) -> void:
 	dash = 0.0
 	shiver = 0.0
 	spin = 0.0
+	anchored = false
 	burn = 0.0
 	ability_time = 0.0
 	alive = true
 	dead_time = 0.0
+
+## Works the gear in again after a change. The hull keeps its share of damage.
+func refit() -> void:
+	var share := hp / float(def.hp)
+	def = Gear.fit(ShipCatalog.by_id(def.id), gear, gear_owned)
+	hp = share * float(def.hp)
 
 static func slots_for_tier(tier: int) -> int:
 	return 1 + int(tier >= 3) + int(tier >= 5)

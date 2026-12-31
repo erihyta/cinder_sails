@@ -67,8 +67,12 @@ func update(sim: SimWorld, p: ShipState, views: Dictionary, zoom: float, cursor:
 		var fwd := Vector2.from_angle(-view.rotation.y)
 		_show(_mortar, view.flat_pos + fwd * (float(p.def.length) * 0.5 + half), fwd, Vector2(half, float(p.def.beam) * 0.5 + 1.0), Color(FIRE, 0.95) if p.barrel_cd[barrel] <= 0.0 else Color(PALE, 0.45), 0.22)
 	elif barrel >= 0:
-		var b: Dictionary = SimWorld.BARRELS[barrel]
-		_show(_mortar, sim.throw_landing(p, barrel, cursor), Vector2.RIGHT, Vector2(0.0, b.radius), Color(barrel_paint(barrel), 0.95) if p.barrel_cd[barrel] <= 0.0 else Color(PALE, 0.45), 0.22)
+		var at := sim.throw_landing(p, barrel, cursor)
+		var size := Vector2(0.0, SimWorld.BARRELS[barrel].radius)
+		if barrel == SimWorld.Barrel.FIRE and p.def.fire_line > 0.0:
+			size = Vector2(SimWorld.LINE_GAP, SimWorld.LINE_RADIUS)
+		if at != Vector2.INF: # no mouse and nobody in reach
+			_show(_mortar, at, (at - p.pos).normalized().orthogonal(), size, Color(barrel_paint(barrel), 0.95) if p.barrel_cd[barrel] <= 0.0 else Color(PALE, 0.45), 0.22)
 	elif mortar:
 		var at := sim.mortar_landing(p, cursor)
 		if at != Vector2.INF:

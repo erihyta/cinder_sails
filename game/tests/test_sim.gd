@@ -370,6 +370,95 @@ func _init() -> void:
 			struck[how] += int(hit)
 	check(struck.still >= 5 and struck.dodging < struck.still, "pirates ram: %d of 8 on a still ship, %d of 8 on one that dodges" % [struck.still, struck.dodging])
 
+	# Gear: what the numbers become, buying and fitting.
+	check(Gear.ITEMS.size() == 19 and Gear.ITEMS.values().all(func(i: Dictionary) -> bool: return i.place in Gear.PLACES), "19 items in six places")
+	var fitted := func(id: String, ship := "resolve") -> Dictionary:
+		return Gear.fit(ShipCatalog.by_id(ship), { Gear.ITEMS[id].place: id }, { id: Gear.top_grade(id) })
+	var plain := ShipCatalog.by_id("resolve")
+	var same: Dictionary = Gear.fit(plain, {}, {})
+	check(plain.keys().all(func(k: String) -> bool: return same[k] == plain[k]) and not plain.has("anchor"), "no gear changes nothing, and the catalog is never touched")
+	var dull := Gear.ITEMS.keys().filter(func(id: String) -> bool: return fitted.call(id) == same)
+	check(dull.is_empty(), "every item changes something %s" % [dull])
+	check(is_equal_approx(fitted.call("oak_ribs").hp, roundf(plain.hp * 1.08)) and is_equal_approx(fitted.call("quick_crews").reload, plain.reload * 0.92) and is_equal_approx(fitted.call("heavy_shot").range, plain.range * 0.9), "hull, loading and range follow the item")
+	var best := 0.0
+	for gun: String in ["quick_crews", "heavy_shot"]:
+		var d: Dictionary = Gear.fit(plain, { Guns = gun, Hull = "oak_ribs" }, { gun: 3, "oak_ribs": 3 })
+		best = maxf(best, d.hp * d.ball / d.reload / (plain.hp * plain.ball / plain.reload) - 1.0)
+	check(best < 0.22, "the strongest guns and hull are worth %.0f%%" % (best * 100.0))
+	w = SimWorld.new()
+	s = w.add_ship("resolve", ShipState.Faction.PLAYER, w.map.ports[0].pos, 0.0, false)
+	s.gold = 3000
+	check(not w.buy_gear(s, "fog_bell") and w.buy_gear(s, "oak_ribs") and s.gold == 2750 and s.gear.Hull == "oak_ribs", "a port sells plain gear, and an empty place gets it")
+	check(not w.buy_gear(s, "oak_ribs"), "better grades only where they are made")
+	check(w.buy_gear(s, "long_guns") and w.buy_gear(s, "long_guns") and w.buy_gear(s, "long_guns") and not w.buy_gear(s, "long_guns") and s.gold == 2750 - 1800, "grades cost the difference")
+	s.hp = float(s.def.hp) * 0.5
+	check(w.fit_gear(s, "oak_ribs") and s.def.hp == plain.hp and is_equal_approx(s.hp, float(s.def.hp) * 0.5) and w.fit_gear(s, "oak_ribs"), "taking a hull item off keeps the share of damage")
+	s.gear_owned.quartermaster = 3; w.fit_gear(s, "quartermaster"); s.cargo = { Sugar = int(s.def.cargo) }
+	check(not w.fit_gear(s, "quartermaster") and s.gear.Officer == "quartermaster", "the quartermaster stays while the hold needs it")
+	s.setup("kestrel")
+	check(s.def.range > float(ShipCatalog.by_id("kestrel").range) and s.gear.size() == 3, "gear moves to the next ship")
+	w.respawn(s)
+	check(s.gear.size() == 3 and s.gear_owned.size() == 3, "and is not lost with a ship")
+	s.pos = Vector2(0, 0)
+	check(not w.fit_gear(s, "oak_ribs") and not w.buy_gear(s, "spritsail"), "only in port")
+
+	# Gear at sea. Each case: one ship with the item, one without.
+	var with := func(id: String, q: SimWorld, at: Vector2, heading: float) -> ShipState:
+		var x := q.add_ship("resolve", ShipState.Faction.PLAYER, at, heading, false)
+		if id != "":
+			x.gear_owned[id] = Gear.top_grade(id); x.gear[Gear.ITEMS[id].place] = id; x.refit(); x.hp = x.def.hp
+		return x
+	var sea := func() -> SimWorld:
+		var q := SimWorld.new()
+		q.map.heights.fill(-10.0)
+		return q
+	w = sea.call()
+	check(w.top_speed(with.call("studding_sails", w, Vector2.ZERO, w.wind_to), true) > w.top_speed(with.call("", w, Vector2.ZERO, w.wind_to), true) * 1.07, "studding sails: faster downwind")
+	check(is_equal_approx(w.top_speed(with.call("studding_sails", w, Vector2.ZERO, w.wind_to + PI), true), w.top_speed(with.call("", w, Vector2.ZERO, w.wind_to + PI), true)), "and only there")
+	var swung := []
+	for id: String in ["", "bow_anchor"]:
+		w = sea.call()
+		s = with.call(id, w, Vector2.ZERO, 0.0)
+		s.speed = 10.0; s.in_sail = 3; s.in_rudder = 1.0; s.in_anchor = true
+		run(w, 1.5)
+		swung.append([s.heading, s.speed])
+	check(swung[1][0] > swung[0][0] * 1.7 and swung[1][1] < swung[0][1], "bow anchor: swings %.1f instead of %.1f rad, and loses way (%.1f, %.1f m/s)" % [swung[1][0], swung[0][0], swung[1][1], swung[0][1]])
+	var burnt := []
+	for id: String in ["", "wet_hides", "sea_glass"]:
+		w = sea.call()
+		s = with.call(id, w, Vector2.ZERO, 0.0)
+		w.zones = [{ id = 9990, kind = "fire", owner = s.id, pirate = true, pos = Vector2.ZERO, prev = Vector2.ZERO, radius = 11.0, left = 8.0, power = 20.0 }]
+		run(w, 4.0)
+		burnt.append(float(s.def.hp) - s.hp)
+	check(is_equal_approx(burnt[1], burnt[0] * 0.5) and not w.zones.size(), "wet hides halve fire (%.0f, %.0f), sea glass puts it out" % [burnt[0], burnt[1]])
+	w = sea.call()
+	s = with.call("fire_chain", w, Vector2.ZERO, 0.0); s.slots = 5; s.in_barrel = 1; s.in_throw = Vector2(50, 0)
+	run(w, 1.5)
+	check(w.zones.size() == 3 and absf(w.zones[0].pos.y - w.zones[2].pos.y) > 20.0, "fire chain: three patches across the throw")
+	w = sea.call()
+	s = with.call("fog_bell", w, Vector2.ZERO, w.wind_to + PI); s.slots = 5; s.in_barrel = 3; s.in_sail = 3
+	run(w, 1.0); s.in_barrel = -1; run(w, 6.0)
+	check(w.zones.size() == 1 and w.zones[0].pos.distance_to(s.pos) < 3.0, "fog bell: the fog comes along")
+	w = sea.call()
+	s = with.call("alchemist", w, Vector2.ZERO, 0.0); s.slots = 5; s.in_barrel = 2
+	run(w, 7.3)
+	check(w.zones.size() == 1, "alchemist: patches last longer")
+	w = sea.call()
+	s = with.call("carpenter", w, Vector2.ZERO, 0.0); s.hp = 100.0
+	for i in 300: s.since_hit = 0.0; w.step()
+	check(absf(s.hp - 100.0 - float(s.def.hp) * 0.16 / 6.0) < 1.0, "carpenter: mends in a fight")
+	w = sea.call()
+	s = with.call("master_gunner", w, Vector2.ZERO, 0.0)
+	t = w.add_ship("wayfarer", ShipState.Faction.PIRATE, Vector2.from_angle(PI / 2.0 - 0.66) * 45.0, 0.0, false)
+	check(w.auto_target(s, 1.0) == t and w.auto_target(with.call("", w, Vector2.ZERO, 0.0), 1.0) == null, "master gunner: guns swing wider")
+	s = with.call("storm_canvas", w, Vector2(0, -200), 0.0); w._damage(s, 1.0, 0.4, 0)
+	check(is_equal_approx(s.sail_hp, 0.8), "storm canvas: sails take half")
+	w = sea.call()
+	s = with.call("iron_ram", w, Vector2.ZERO, 0.0); s.speed = 10.0; s.vel = Vector2(10, 0); s.in_sail = 3
+	t = w.add_ship("resolve", ShipState.Faction.PIRATE, Vector2(28, 0), PI / 2.0, false)
+	run(w, 2.0)
+	check(t.hp < float(t.def.hp) and float(s.def.hp) - s.hp < (float(t.def.hp) - t.hp) * 0.3, "iron ram: %.0f given, %.0f taken" % [float(t.def.hp) - t.hp, float(s.def.hp) - s.hp])
+
 	# Port side, and the mortar.
 	w = SimWorld.new()
 	s = w.add_ship("wayfarer", ShipState.Faction.PLAYER, open_water(w), 0.0, false)

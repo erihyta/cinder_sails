@@ -1,6 +1,6 @@
 # Plan: skills, ramming, gear and life outside fighting
 
-Status: steps 1 to 3 are built (four barrels and Ramming Speed, slots by tier, chosen in port, used by AI; ramming by the bow). Until gear exists nobody has a ram fitted, so the rammer always takes half. The rest is a proposal. All numbers are starting points to tune by playing.
+Status: steps 1 to 4 are built (four barrels and Ramming Speed, slots by tier, chosen in port, used by AI; ramming by the bow; 19 items of gear, `sim/gear.gd`). Gear is sold in ports only so far; named pirates, wrecks and treasure bring theirs with steps 5 and 6. The rest is a proposal. All numbers are starting points to tune by playing.
 
 ## The idea in one paragraph
 
