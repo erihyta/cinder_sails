@@ -23,8 +23,8 @@ var _ends: MultiMeshInstance3D
 var _ribbon := ShaderMaterial.new()
 var _sheet: MeshInstance3D
 var _sheet_mat := ShaderMaterial.new()
-const LOOKS := ["separate lines", "banner", "stream", "shadow on the water"]
-var look := 1 ## experiment: V steps through LOOKS
+const LOOKS := ["Separate lines", "Banner", "Stream", "Shadow on the water"]
+var look := 1 ## which of LOOKS to draw; picked in the settings menu
 
 func setup(ocean: Ocean, air: Atmosphere) -> void:
 	_sheet_mat.shader = preload("res://client/shaders/path_sheet.gdshader")

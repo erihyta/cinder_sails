@@ -4,6 +4,7 @@ extends Node3D
 ## snapshots instead of stepping it (docs/ARCHITECTURE.md).
 
 const SAVE := "user://captain.json"
+const SETTINGS := "user://settings.cfg"
 
 var sim: SimWorld
 var player: ShipState
@@ -43,7 +44,7 @@ func _enter_tree() -> void:
 	_bind("sail_up", [KEY_W]); _bind("sail_down", [KEY_S])
 	_bind("left", [KEY_A]); _bind("right", [KEY_D])
 	_bind("aim", [KEY_E]); _bind("fire", [KEY_SPACE])
-	_bind("ability", [KEY_SHIFT]); _bind("ammo", [KEY_R]); _bind("port", [KEY_F])
+	_bind("ability", [KEY_SHIFT]); _bind("ammo", [KEY_R]); _bind("port", [KEY_F]); _bind("menu", [KEY_ESCAPE])
 	_bind("cam_left", [KEY_LEFT, KEY_Z]); _bind("cam_right", [KEY_RIGHT, KEY_C])
 
 func _bind(action: String, keys: Array) -> void:
@@ -79,6 +80,7 @@ func _ready() -> void:
 	_load_captain()
 	sim.populate()
 	_drain_events()
+	_load_settings()
 	hud.setup(self)
 	hud.toast("W / S set sail   ·   A / D steer")
 	hud.toast("Space fires for you   ·   Hold E to aim, let go to fire   ·   Click a ship to target it")
@@ -87,7 +89,8 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	_read_input()
-	_acc = minf(_acc + delta, 0.2)
+	if not hud.menu_open(): # the world waits behind the menu
+		_acc = minf(_acc + delta, 0.2)
 	while _acc >= SimWorld.TICK:
 		_acc -= SimWorld.TICK
 		sim.step()
@@ -192,9 +195,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			_pressed_at = Vector2.INF if aiming_guns or aiming_mortar else event.position
 		elif _pressed_at.distance_to(event.position) < 14.0:
 			_pick_target(event.position)
-	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_V:
-		guide.look = (guide.look + 1) % AimGuide.LOOKS.size()
-		hud.toast("Path look: %s" % AimGuide.LOOKS[guide.look])
+	if event.is_action_pressed("menu"):
+		hud.toggle_menu()
 	if event.is_action_pressed("port"):
 		hud.toggle_port()
 
@@ -398,6 +400,22 @@ func _show_marker(at: Vector2, radius: float, time: float) -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_APPLICATION_PAUSED:
 		_save_captain()
+
+func quit_game() -> void:
+	_save_captain()
+	get_tree().quit()
+
+func save_settings() -> void:
+	if not persist:
+		return
+	var f := ConfigFile.new()
+	f.set_value("view", "aim_path", guide.look)
+	f.save(SETTINGS)
+
+func _load_settings() -> void:
+	var f := ConfigFile.new()
+	if persist and f.load(SETTINGS) == OK:
+		guide.look = clampi(int(f.get_value("view", "aim_path", guide.look)), 0, AimGuide.LOOKS.size() - 1)
 
 func _save_captain() -> void:
 	_saved = 0.0

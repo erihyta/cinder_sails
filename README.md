@@ -22,6 +22,7 @@ Open `game/project.godot` in Godot 4.8 and press F5.
 | F | enter port: trade, repair, buy ships |
 | Right-drag, Left / Right arrows (or Z / C) | turn and tilt the camera |
 | Wheel | zoom |
+| Esc | settings (look of the aiming path), save and quit; the game pauses |
 
 Touch buttons appear on touchscreens; start with `-- touch` to see them on a PC, and `-- low` for phone graphics settings.
 
