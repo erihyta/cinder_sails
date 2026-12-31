@@ -16,6 +16,7 @@ const BATTERY := 0.62 ## length of the gun deck, as a share of the ship
 const CREW := 0.12 ## how much faster or slower a gun may load each time
 const SPREAD := 0.5 ## length of the line a broadside lands on, as a share of the gun deck
 const SAFE_RADIUS := 85.0
+const HARM_EVERY := 1.0 / 3.0 ## seconds
 const PORT_REACH := 34.0 ## metres from the dock at which a ship can trade
 const CELL := 32.0 ## size of the squares that sort ships for hit checks
 const PIRATES := 11
@@ -71,6 +72,7 @@ var storm := 0.0 ## 0 fair .. 1 full storm
 var ships := {} ## id -> ShipState
 var shots: Array[Dictionary] = []
 var crates: Array[Dictionary] = []
+var harm := {} ## hull lost since it was last told: Vector2i(ship, by) -> points
 var ghost_done := false ## the ghost ship has shown itself tonight
 var bottles: Array[Dictionary] = [] ## see Salvage, as are the wrecks
 var wrecks: Array[Dictionary] = []
@@ -183,6 +185,8 @@ func step() -> void:
 	_trade_winds()
 	Contracts.step(self, dt)
 	Salvage.step(self, dt)
+	if int(time / HARM_EVERY) != int((time - dt) / HARM_EVERY):
+		_tell_harm()
 	_cleanup()
 
 # --- Movement ---------------------------------------------------------------
@@ -785,10 +789,19 @@ func _damage(s: ShipState, amount: float, sail: float, by: int, burning := false
 		amount *= 0.4
 	if burning:
 		amount *= 1.0 - float(s.def.fire_guard)
+	var pair := Vector2i(s.id, by)
+	harm[pair] = float(harm.get(pair, 0.0)) + minf(amount, s.hp)
 	s.hp -= amount
 	s.sail_hp = maxf(0.0, s.sail_hp - sail * (1.0 - float(s.def.sail_guard)))
 	if s.hp <= 0.0:
 		_sink(s)
+
+## Damage as one event for each pair of ships, three times a second, however many balls hit.
+func _tell_harm() -> void:
+	for pair: Vector2i in harm:
+		if ships.has(pair.x):
+			events.append({ type = "harm", ship = pair.x, by = pair.y, amount = harm[pair], pos = ships[pair.x].pos })
+	harm.clear()
 
 func _sink(s: ShipState) -> void:
 	s.hp = 0.0

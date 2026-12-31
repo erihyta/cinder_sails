@@ -54,7 +54,7 @@ func _enter_tree() -> void:
 	_bind("sail_up", [KEY_W]); _bind("sail_down", [KEY_S])
 	_bind("left", [KEY_A]); _bind("right", [KEY_D])
 	_bind("range", [KEY_E]); _bind("hold_fire", [KEY_Q])
-	_bind("barrel0", [KEY_1]); _bind("barrel1", [KEY_2]); _bind("barrel2", [KEY_3]); _bind("anchor", [KEY_SPACE]); _bind("ability", [KEY_SHIFT]); _bind("ammo", [KEY_R]); _bind("port", [KEY_F]); _bind("menu", [KEY_ESCAPE]); _bind("admin", [KEY_F1]); _bind("flag", [KEY_B])
+	_bind("barrel0", [KEY_1]); _bind("barrel1", [KEY_2]); _bind("barrel2", [KEY_3]); _bind("anchor", [KEY_SPACE]); _bind("ability", [KEY_SHIFT]); _bind("ammo", [KEY_R]); _bind("port", [KEY_F]); _bind("menu", [KEY_ESCAPE]); _bind("admin", [KEY_F1]); _bind("flag", [KEY_B]); _bind("chart", [KEY_N])
 	_bind("cam_left", [KEY_LEFT, KEY_Z]); _bind("cam_right", [KEY_RIGHT, KEY_C])
 
 func _bind(action: String, keys: Array) -> void:
@@ -159,6 +159,7 @@ func _read_input(delta: float) -> void:
 	if Input.is_action_just_pressed("sail_down"): change_sail(-1)
 	if Input.is_action_just_pressed("ammo"): toggle_ammo()
 	if Input.is_action_just_pressed("flag"): toggle_flag()
+	if Input.is_action_just_pressed("chart"): drop_chart()
 	cursor = Vector2.INF if touch else rig.sea_point(get_viewport().get_mouse_position())
 	if Input.is_action_just_pressed("hold_fire"): toggle_guns()
 
@@ -219,6 +220,11 @@ func toggle_flag() -> void:
 		hud.toast("Not in the middle of a fight")
 	else:
 		player.in_black = not player.black
+
+func drop_chart() -> void:
+	if not player.chart.is_empty():
+		Salvage.throw_away(player)
+		hud.toast("The sketch goes overboard. Another bottle will hold another one")
 
 func toggle_ammo() -> void:
 	player.in_ammo = ShipState.Ammo.CHAIN if player.in_ammo == ShipState.Ammo.ROUND else ShipState.Ammo.ROUND
@@ -291,6 +297,10 @@ func _drain_events() -> void:
 			"town":
 				land.show_level(e.port, e.level)
 				hud.toast("%s has grown to level %d" % [sim.map.ports[e.port].name, e.level])
+			"harm":
+				hud.add_harm(e.ship, e.by, e.amount)
+			"chart_full":
+				if e.ship == player.id: hud.toast("A bottle, but you already follow a sketch" + ("" if touch else ". N throws it away"))
 			"whirl":
 				if e.ship == player.id: hud.toast("The storm has opened a whirlpool. Run with its stream, not into it")
 			"dawn_fog":
@@ -632,6 +642,7 @@ func set_fullscreen(on: bool) -> void:
 func _load_settings() -> void:
 	var f := ConfigFile.new()
 	if persist and f.load(SETTINGS) == OK:
+		hud.harm_shown = clampi(int(f.get_value("view", "damage", 1)), 0, 2)
 		if f.has_section_key("view", "fullscreen") and not OS.has_feature("mobile"):
 			set_fullscreen(bool(f.get_value("view", "fullscreen")))
 

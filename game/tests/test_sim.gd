@@ -213,12 +213,39 @@ func _side_tests() -> void:
 	var guards := w.ships.values().filter(func(x: ShipState) -> bool: return x.faction == F.PATROL).size()
 	check(guards == 3, "4 min with patrols: %d merchants, %d pirates, %d patrols sunk; growth %s" % [sunk[1], sunk[2], sunk[3], w.map.ports.map(func(p: Dictionary) -> int: return int(p.growth))])
 
+func run_keep(w: SimWorld, ticks: int) -> void:
+	for i in ticks: w.step()
+
+func _harm_tests() -> void:
+	var w := SimWorld.new(); w.map.heights.fill(-12.0)
+	var a := w.add_ship("resolve", ShipState.Faction.PLAYER, Vector2.ZERO, 0.0, false)
+	var b := w.add_ship("resolve", ShipState.Faction.PIRATE, Vector2(0, 40), 0.0, false)
+	a.in_guns_free = true; b.in_guns_free = true; a.since_hit = 0.0; b.since_hit = 0.0
+	w.events.clear()
+	var told := {}
+	var n := 0
+	for i in 300:
+		w.step()
+		for e in w.events:
+			if e.type == "harm":
+				told[e.ship] = float(told.get(e.ship, 0.0)) + e.amount; n += 1
+		w.events.clear()
+	var lost := float(b.def.hp) - b.hp
+	check(lost > 50.0 and told[b.id] >= lost - 1.0 and told[b.id] < lost * 1.2 and n <= 60, "damage is told in %d events: %.0f of %.0f" % [n, told[b.id], lost])
+	b.hp = 5.0; w._damage(b, 900.0, 0.0, a.id); w._tell_harm()
+	check(w.events[-1].amount == 5.0 or w.events.any(func(e: Dictionary) -> bool: return e.type == "harm" and is_equal_approx(e.amount, 5.0)), "no more than was left of the hull")
+
 func _salvage_tests() -> void:
 	var w := SimWorld.new()
 	check(w.bottles.size() == Salvage.BOTTLES and w.bottles.all(func(b: Dictionary) -> bool: return w.map.height_at(b.pos) < -4.9), "bottles drift at sea")
 	var s := w.add_ship("resolve", ShipState.Faction.PLAYER, w.bottles[0].pos, 0.0, false)
 	w.step()
 	check(not s.chart.is_empty() and w.bottles.size() == Salvage.BOTTLES, "a bottle holds a sketch, another drifts in")
+	var first: Vector2 = s.chart.pos
+	s.pos = w.bottles[0].pos; w.events.clear(); run_keep(w, 5)
+	check(s.chart.pos == first and w.events.filter(func(e: Dictionary) -> bool: return e.type == "chart_full").size() == 1, "a second bottle stays in the water, told once")
+	Salvage.throw_away(s); w.step()
+	check(not s.chart.is_empty() and s.chart.pos != first, "after throwing the sketch away it is picked up")
 	var fair := true
 	for i in 60:
 		var c := Salvage.chart(w)
@@ -370,6 +397,7 @@ func _init() -> void:
 		_side_tests()
 		_salvage_tests()
 		_wonder_tests()
+		_harm_tests()
 	if not "trade" in part:
 		_fight_tests()
 	print("%d failed" % fails)

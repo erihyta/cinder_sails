@@ -360,6 +360,20 @@ func run() -> void:
 		print("input: holding F dives %s" % (p.gold >= purse + 80), "" if p.gold >= purse + 80 else "(the window must keep the focus)")
 		p.chart = Salvage.chart(g.sim)
 		place(p.chart.pos + Vector2(30, 0), 0.3); await wait(1.0); await snap("sketch")
+		await click_ui(g.hud._forget); await wait(0.3)
+		var clicked := p.chart.is_empty()
+		p.chart = Salvage.chart(g.sim); await key(KEY_N, 0.05); await wait(0.2)
+		print("input: the sketch is thrown away by click %s, by N %s" % [clicked, p.chart.is_empty()])
+	if want("numbers"):
+		p.contract = {}; p.setup("resolve"); place(Vector2(-20, 60), 0.3); p.in_sail = 0; p.speed = 0.0; p.in_guns_free = true; sky(12.0, 0.0)
+		var one := foe("resolve", Vector2(12, 48), 0.3); one.in_guns_free = true
+		g.views[p.id].rebuild(); g.rig.set_view(0.6 + PI, 52, 130)
+		for i in 60:
+			await wait(0.1)
+			if g.hud._harm.size() > 1: break
+		await snap("numbers")
+		print("input: damage numbers show %d" % g.hud._harm.size())
+		one.alive = false
 	if want("flag"):
 		p.contract = {}; p.setup("resolve"); p.since_hit = 60.0
 		place(Vector2(-60, 20), 0.3)

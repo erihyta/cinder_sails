@@ -68,6 +68,7 @@ var paid := {} ## good -> gold given for what is aboard; nothing for what was fi
 var standing: Array[float] = [0.0, 0.0] ## with the League and the Free Captains, see Towns
 var black := false ## the black flag is up
 var chart := {} ## sketch out of a bottle, see Salvage
+var passed_bottle := 0 ## the last one left in the water because there is a chart already
 var dive := 0.0 ## 0..1, how far the divers are
 var rival := 0 ## the pirate who sank this captain last, while they are afloat
 var contract := {} ## see Contracts, empty for none

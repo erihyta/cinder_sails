@@ -14,6 +14,7 @@ const RED := Color(0.90, 0.33, 0.25)
 const GREEN := Color(0.45, 0.78, 0.45)
 const ABILITY_NAMES := { press_sail = "Press Sail", rapid_fire = "Rapid Fire", repair_crew = "Repair Crew", brace = "Brace", mortar = "Mortar" }
 
+const HARM_LIFE := 1.3 ## seconds a damage number stays after it last grew
 const BARREL_SHORT: Array[String] = ["Blast", "Fire", "Repair", "Fog", "Ram", "Whirl"]
 const BARREL_ABOUT: Array[String] = [
 	"Blows up where it lands: heavy damage, shoves ships and clears fog.",
@@ -30,8 +31,13 @@ var _hit := 0.0
 var _panel: PanelContainer
 var _body: VBoxContainer
 var _prompt: Button
+var harm_shown := 1 ## 0 no damage numbers, 1 what you deal and take, 2 everyone's
+var _harm: Array[Dictionary] = [] ## {ship, by, amount, born, told, at, side}
+var _clock := 0.0
+var _forget: Button ## throws the treasure sketch away
 var _menu: Control
 var _full: CheckButton
+var _numbers: OptionButton
 var _admin: Control
 var _purse: Label
 var _tab := "Market" ## page of the port screen
@@ -52,6 +58,12 @@ func setup(g: Node3D) -> void:
 	_prompt.focus_mode = Control.FOCUS_NONE
 	add_child(_prompt)
 	_prompt.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 206)
+	_forget = Button.new()
+	_forget.text = "Throw away" if g.touch else "Throw away  [N]"
+	_forget.focus_mode = Control.FOCUS_NONE
+	_forget.visible = false
+	_forget.pressed.connect(func() -> void: game.drop_chart())
+	add_child(_forget)
 	_dive = Button.new()
 	_dive.visible = false
 	_dive.text = "Dive"
@@ -97,6 +109,9 @@ func _process(delta: float) -> void:
 	if game == null:
 		return
 	_hit = maxf(0.0, _hit - delta * 3.0)
+	_clock += delta
+	_harm = _harm.filter(func(n: Dictionary) -> bool: return _clock - n.told < HARM_LIFE)
+	_forget.visible = not game.player.chart.is_empty() and not panel_open()
 	for t in _toasts:
 		t.age += delta
 	_toasts = _toasts.filter(func(t: Dictionary) -> bool: return t.age < 5.0)
@@ -129,13 +144,14 @@ func _draw() -> void:
 	if game == null:
 		return
 	_ship_tags()
+	_harm_numbers()
 	_captain_card(Vector2(22, 22))
 	_wind_rose(Vector2(size.x - 104, 112), 72.0)
 	_contract_card(Vector2(22, 208))
 	var below := 208.0 if game.player.contract.is_empty() else 292.0
 	if _rival_card(Vector2(22, below)):
 		below += 84.0
-	_sketch(Vector2(22, below) if below < 300.0 else Vector2(364, 22)) # clear of the touch buttons
+	_sketch(Vector2(22, below) if below < (210.0 if game.touch else 300.0) else Vector2(364, 22)) # clear of the touch buttons
 	if not game.touch:
 		_minimap(Rect2(size.x - 242, size.y - 242, 220, 220))
 	_gunnery(Vector2(size.x * 0.5, size.y - 74))
@@ -190,12 +206,49 @@ func _rival_card(o: Vector2) -> bool:
 	return true
 
 ## A piece of coast without a name. The treasure is at the cross.
+## Hits on the same ship by the same hand soon after each other add up in one number.
+func add_harm(ship: int, by: int, amount: float) -> void:
+	var me: int = game.player.id
+	if harm_shown == 0 or harm_shown == 1 and me not in [ship, by] or not game.views.has(ship):
+		return
+	for n in _harm:
+		if n.ship == ship and n.by == by and _clock - n.born < 1.2:
+			n.amount += amount
+			n.told = _clock
+			return
+	_harm.append({ ship = ship, by = by, amount = amount, born = _clock, told = _clock, at = game.views[ship].position, side = (_harm.size() * 7 % 5 - 2) * 13.0 })
+
+func _harm_numbers() -> void:
+	var cam: Camera3D = game.rig.cam
+	var me: ShipState = game.player
+	for n in _harm:
+		if n.amount < 1.0:
+			continue
+		if game.views.has(n.ship):
+			var v: ShipView = game.views[n.ship]
+			n.at = v.position
+			if n.by != me.id and me.hostile_to(v.state) and not game.sim.can_see(me, v.state):
+				continue
+		var at: Vector3 = n.at + Vector3(0, 5, 0)
+		if cam.is_position_behind(at) or at.distance_to(cam.global_position) > 420.0:
+			continue
+		var age: float = _clock - n.told
+		var pop := 1.0 + 0.35 * maxf(0.0, 1.0 - age / 0.15) # jumps when it grows
+		var big := clampf(sqrt(float(n.amount)) * 1.1, 0.0, 16.0)
+		var mine: bool = n.by == me.id and n.ship != me.id
+		var paint := RED.lightened(0.15) if n.ship == me.id else (GOLD if mine else DIM)
+		var a := clampf((HARM_LIFE - age) / 0.5, 0.0, 1.0)
+		var c := cam.unproject_position(at) + Vector2(n.side, -30.0 - 34.0 * (_clock - n.born))
+		_text(c, "%d" % roundi(n.amount), roundi((18.0 + big if n.ship == me.id or mine else 17.0) * pop), Color(paint, a), BOLD, 0.5, Color(0, 0.05, 0.08, a * 0.85))
+
 func _sketch(o: Vector2) -> void:
 	var chart: Dictionary = game.player.chart
 	if chart.is_empty():
 		return
-	_card(Rect2(o, Vector2(182, 196)))
-	var r := Rect2(o + Vector2(12, 12), Vector2(158, 146))
+	_card(Rect2(o, Vector2(300, 262)))
+	_forget.position = o + Vector2(12, 218)
+	_forget.size = Vector2(276, 34)
+	var r := Rect2(o + Vector2(12, 12), Vector2(276, 146))
 	var span := Vector2(210, 210.0 * r.size.y / r.size.x)
 	var full := Vector2(WorldMap.SIZE, WorldMap.SIZE)
 	draw_rect(r, Color(0.80, 0.70, 0.50))
@@ -203,7 +256,8 @@ func _sketch(o: Vector2) -> void:
 	var c := r.get_center()
 	for d: Vector2 in [Vector2(7, 7), Vector2(7, -7)]:
 		draw_line(c - d, c + d, Color(0.75, 0.10, 0.06), 4.0, true)
-	_text(o + Vector2(91, 182), "near " + game.sim.map.ports[chart.near].name, 17, GOLD, BOLD, 0.5)
+	_text(o + Vector2(150, 206), "lie still over the X and dive" + ("" if game.touch else " [F]"), 16, PAPER, MEDIUM, 0.5)
+	_text(o + Vector2(150, 182), "Treasure near " + game.sim.map.ports[chart.near].name, 17, GOLD, BOLD, 0.5)
 
 func _contract_card(o: Vector2) -> void:
 	var c: Dictionary = game.player.contract
@@ -393,6 +447,7 @@ func toggle_menu() -> void:
 		_panel.visible = false
 	else:
 		_menu.visible = not _menu.visible
+		_numbers.select(harm_shown)
 		if _full:
 			_full.set_pressed_no_signal(game.is_fullscreen())
 
@@ -410,6 +465,17 @@ func _make_menu() -> void:
 			game.set_fullscreen(on)
 			game.save_setting("fullscreen", on))
 		line.add_child(_full)
+	var shown := HBoxContainer.new()
+	rows.add_child(shown)
+	_label(shown, "Damage numbers", 21, PAPER, true)
+	_numbers = OptionButton.new()
+	_numbers.focus_mode = Control.FOCUS_NONE
+	for choice: String in ["Off", "Mine", "Everyone's"]:
+		_numbers.add_item(choice)
+	_numbers.item_selected.connect(func(i: int) -> void:
+		harm_shown = i
+		game.save_setting("damage", i))
+	shown.add_child(_numbers)
 	_button(rows, "Resume  [Esc]", true, toggle_menu, false)
 	if admin_allowed():
 		_button(rows, "Admin panel  [F1]", true, func() -> void:

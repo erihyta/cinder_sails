@@ -26,7 +26,8 @@ Open `game/project.godot` in Godot 4.8 and press F5.
 | Hold Space | swing round on the bow anchor, if one is fitted |
 | Right-drag, Left / Right arrows (or Z / C) | turn and tilt the camera |
 | Wheel | zoom |
-| Esc | settings (fullscreen), save and quit; the game pauses |
+| N | throw the treasure sketch away, to be free for another bottle |
+| Esc | settings (fullscreen, damage numbers), save and quit; the game pauses |
 | F1 | admin panel: give yourself gold and XP (editor and debug builds only) |
 
 Touch buttons appear on touchscreens; start with `-- touch` to see them on a PC, and `-- low` for phone graphics settings.

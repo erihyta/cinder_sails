@@ -86,14 +86,18 @@ static func step(w: SimWorld, dt: float) -> void:
 	for s: ShipState in w.ships.values():
 		if s.ai or not s.alive:
 			continue
-		if s.chart.is_empty():
-			for b in w.bottles:
-				if s.pos.distance_to(b.pos) < float(s.def.length) * 0.5 + 4.0:
-					w.bottles.erase(b)
-					s.chart = chart(w)
-					stock(w)
-					w.events.append({ type = "bottle", ship = s.id, pos = b.pos, near = s.chart.near })
+		for b in w.bottles:
+			if s.pos.distance_to(b.pos) < float(s.def.length) * 0.5 + 4.0:
+				if not s.chart.is_empty():
+					if s.passed_bottle != b.id: # say it once
+						s.passed_bottle = b.id
+						w.events.append({ type = "chart_full", ship = s.id })
 					break
+				w.bottles.erase(b)
+				s.chart = chart(w)
+				stock(w)
+				w.events.append({ type = "bottle", ship = s.id, pos = b.pos, near = s.chart.near })
+				break
 		if not s.in_dive or s.vel.length() > STILL or s.since_hit < 1.0:
 			s.dive = 0.0
 			continue
@@ -105,6 +109,12 @@ static func step(w: SimWorld, dt: float) -> void:
 		if s.dive >= 1.0:
 			s.dive = 0.0
 			_raise(w, s, at)
+
+## The captain gives up on the sketch, to be free for another bottle.
+static func throw_away(s: ShipState) -> void:
+	s.chart = {}
+	s.passed_bottle = 0
+	s.dive = 0.0
 
 static func _raise(w: SimWorld, s: ShipState, at: Dictionary) -> void:
 	var find: Dictionary
