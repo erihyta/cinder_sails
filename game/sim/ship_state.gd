@@ -6,7 +6,7 @@ enum Faction { PLAYER, MERCHANT, PIRATE, PATROL } ## merchants and patrols are t
 enum Ammo { ROUND, CHAIN }
 
 var id := 0
-var def: Dictionary ## the catalog's numbers with the gear worked in, see Gear.fit
+var def: Dictionary ## the catalog's numbers with upgrades and gear worked in, see Gear.fit
 var faction := Faction.PIRATE
 var captain := ""
 
@@ -39,6 +39,7 @@ var in_target := 0 ## ship the captain picked for auto-aim, or 0
 # Condition
 var hp := 1.0
 var sail_hp := 1.0 ## 0..1
+var shield: Array[float] = [0.0, 0.0] ## what the bars of each side still stop (0 port, 1 starboard)
 var gun_clock := 0.0 ## seconds of loading done; runs double under Rapid Fire
 var ready_at: Array = [[], []] ## per side (0 port, 1 starboard), per gun stern to bow: gun_clock when loaded
 var ability_cd := 0.0
@@ -75,6 +76,7 @@ var rival := 0 ## the pirate who sank this captain last, while they are afloat
 var contract := {} ## see Contracts, empty for none
 var gear := {} ## place -> item fitted
 var gear_owned := {} ## item -> grade 1..3
+var upgrades := {} ## part -> level, see Upgrades; they belong to the ship
 
 # AI
 var ai := false
@@ -92,8 +94,9 @@ var ai_ram := 0.0 ## seconds left to line up a ram
 var ai_lost := 0.0 ## seconds since then
 
 func setup(ship_id: String) -> void:
-	def = Gear.fit(ShipCatalog.by_id(ship_id), gear, gear_owned)
+	def = Gear.fit(ShipCatalog.by_id(ship_id), gear, gear_owned, upgrades)
 	hp = def.hp
+	shield = [full_shield(), full_shield()]
 	sail_hp = 1.0
 	gun_clock = 0.0
 	ready_at = [[], []]
@@ -113,11 +116,21 @@ func setup(ship_id: String) -> void:
 	alive = true
 	dead_time = 0.0
 
-## Works the gear in again after a change. The hull keeps its share of damage.
+## Works upgrades and gear in again after a change. The hull keeps its share of damage, and a
+## new gun has to be loaded first.
 func refit() -> void:
 	var share := hp / float(def.hp)
-	def = Gear.fit(ShipCatalog.by_id(def.id), gear, gear_owned)
+	def = Gear.fit(ShipCatalog.by_id(def.id), gear, gear_owned, upgrades)
 	hp = share * float(def.hp)
+	for i in 2:
+		shield[i] = minf(shield[i], full_shield())
+	for guns: Array in ready_at:
+		while guns.size() < int(def.guns):
+			guns.append(gun_clock + float(def.reload))
+		guns.resize(int(def.guns))
+
+func full_shield() -> float:
+	return float(def.bars) * float(def.bar)
 
 static func slots_for_tier(tier: int) -> int:
 	return 1 + int(tier >= 3) + int(tier >= 5)

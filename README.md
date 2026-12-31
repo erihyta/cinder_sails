@@ -22,7 +22,7 @@ Open `game/project.godot` in Godot 4.8 and press F5.
 | R | round shot / chain shot (chain tears sails) |
 | B | raise or strike the black flag (merchants become prey, patrols fight you) |
 | F (hold) | dive for a wreck or treasure while lying still over it |
-| F | enter port: put your gold in the bank (safe if you sink), trade eight goods, take a contract, repair, buy ships, choose skills (explosive, fire, repair, fog and whirlpool barrels, Ramming Speed), buy and fit gear |
+| F | enter port: put your gold in the bank (safe if you sink), trade eight goods, take a contract, repair (slow and free, or at once for gold), buy a ship in place of yours, upgrade its hull, cannons, crew and sails, choose skills (explosive, fire, repair, fog and whirlpool barrels, Ramming Speed), buy and fit gear |
 | Hold Space | swing round on the bow anchor, if one is fitted |
 | Right-drag, Left / Right arrows (or Z / C) | turn and tilt the camera |
 | Wheel | zoom |

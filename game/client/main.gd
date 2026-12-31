@@ -131,9 +131,11 @@ func _process(delta: float) -> void:
 	_draw_swarms(alpha)
 	_draw_zones(alpha, delta)
 	if not player.alive and player.dead_time > 5.0:
+		var had := Upgrades.total(player.upgrades)
 		sim.respawn(player)
 		rig.jump()
-		hud.toast("Towed back to port. What is left of your cargo and 15% of the gold aboard lies in the wreck for five minutes.")
+		hud.toast("Towed back to port. What is left of your cargo and half the gold you had aboard lies in the wreck for five minutes.")
+		hud.toast("The ship is badly holed%s. Port mends it slowly for free, or at once for gold." % (" and lost some of its upgrades" if player.def.tier > Upgrades.SPARED_TIER and had > Upgrades.total(player.upgrades) else ""))
 	_saved += delta
 	if _saved > 15.0:
 		_save_captain()
@@ -298,7 +300,7 @@ func _drain_events() -> void:
 				land.show_level(e.port, e.level)
 				hud.toast("%s has grown to level %d" % [sim.map.ports[e.port].name, e.level])
 			"harm":
-				hud.add_harm(e.ship, e.by, e.amount)
+				hud.add_harm(e.ship, e.by, e.amount, e.stopped)
 			"chart_full":
 				if e.ship == player.id: hud.toast("A bottle, but you already follow a sketch" + ("" if touch else ". N throws it away"))
 			"whirl":
@@ -620,6 +622,8 @@ func _notification(what: int) -> void:
 		_save_captain()
 
 func quit_game() -> void:
+	if not player.alive:
+		sim.respawn(player) # leaving does not save what sinking costs
 	_save_captain()
 	get_tree().quit()
 
@@ -652,7 +656,7 @@ func _save_captain() -> void:
 		return
 	var f := FileAccess.open(SAVE, FileAccess.WRITE)
 	if f != null:
-		f.store_string(JSON.stringify({ ship = player.def.id, gold = player.gold, bank = player.bank, xp = player.xp, cargo = player.cargo, paid = player.paid, contract = Contracts.to_save(player), barrels = player.barrels, gear = player.gear, gear_owned = player.gear_owned, standing = player.standing, towns = sim.map.ports.map(func(p: Dictionary) -> float: return p.growth), chart = [player.chart.pos.x, player.chart.pos.y] if not player.chart.is_empty() else [], version = 1 }))
+		f.store_string(JSON.stringify({ ship = player.def.id, gold = player.gold, bank = player.bank, xp = player.xp, cargo = player.cargo, paid = player.paid, contract = Contracts.to_save(player), barrels = player.barrels, gear = player.gear, gear_owned = player.gear_owned, upgrades = player.upgrades, hull = player.hp / float(player.def.hp), standing = player.standing, towns = sim.map.ports.map(func(p: Dictionary) -> float: return p.growth), chart = [player.chart.pos.x, player.chart.pos.y] if not player.chart.is_empty() else [], version = 1 }))
 
 ## Saves from before gear existed simply have none. Anything unknown is dropped.
 func _load_gear(d: Dictionary) -> void:
@@ -693,7 +697,12 @@ func _load_captain() -> void:
 	var d: Variant = JSON.parse_string(FileAccess.get_file_as_string(SAVE))
 	if d is Dictionary and ShipCatalog.has(str(d.get("ship", ""))):
 		_load_gear(d)
+		var levels: Dictionary = d.upgrades if d.get("upgrades") is Dictionary else {}
+		for part in Upgrades.PARTS:
+			var n := clampi(int(levels.get(part, 0)), 0, Upgrades.top(ShipCatalog.by_id(d.ship).tier))
+			if n > 0: player.upgrades[part] = n
 		player.setup(d.ship)
+		player.hp = float(player.def.hp) * clampf(float(d.get("hull", 1.0)), 0.05, 1.0)
 		player.gold = int(d.get("gold", 0))
 		player.bank = maxi(0, int(d.get("bank", 0)))
 		player.xp = int(d.get("xp", 0))

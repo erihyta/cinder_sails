@@ -368,6 +368,29 @@ func run() -> void:
 		var clicked := p.chart.is_empty()
 		p.chart = Salvage.chart(g.sim); await key(KEY_N, 0.05); await wait(0.2)
 		print("input: the sketch is thrown away by click %s, by N %s" % [clicked, p.chart.is_empty()])
+	if want("upgrades"):
+		p.contract = {}; p.gear = {}; p.gear_owned = {}; p.upgrades = {}; p.setup("valiant"); g.views[p.id].rebuild()
+		place(g.sim.map.ports[0].pos, 1.0); p.gold = 6000; p.xp = 9999; p.in_sail = 0; p.speed = 0.0; sky(12.0, 0.0)
+		await wait(0.4); g.hud.toggle_port(); await wait(0.3); await ui("Upgrades"); await ui("Level 1   130 g"); await snap("upgrades")
+		print("input: port sells an upgrade %s" % (p.upgrades == { Hull = 1 }))
+		await ui("Shipyard"); await ui("900 g")
+		var asked: bool = p.def.id == "valiant"
+		await snap("give_up"); await ui("Give up 1 upgrade?")
+		print("input: the yard asks first %s, then the ship and its upgrade are gone %s" % [asked, p.def.id != "valiant" and p.upgrades.is_empty()])
+		g.hud.toggle_port()
+		place(Vector2(-20, 60), 0.3); p.in_guns_free = false; p.alive = false; g.views[p.id].visible = false
+		for i in 2: # the same ship without and with all its upgrades
+			var x := foe("valiant", Vector2(-17 + i * 34, 0), 0.3); x.ai = false; x.in_guns_free = false; x.in_sail = 3
+			if i == 1: x.upgrades = { Hull = 3, Cannons = 3, Crew = 3, Sails = 3 }
+			x.setup("valiant"); x.shield[0] *= 0.5; await wait(0.1); g.views[x.id].rebuild(); g.sim.ships[x.id].speed = 0.0
+			x.in_sail = 0
+		g.rig.set_view(0.6 + PI * 0.8, 18, 52); await wait(1.0); await snap("built")
+		p.alive = true; g.views[p.id].visible = true
+		for x: ShipState in g.sim.ships.values():
+			if x != p and x.pos.distance_to(p.pos) < 60.0: x.alive = false
+		p.upgrades = { Hull = 3, Cannons = 3 }; p.setup("valiant"); g.views[p.id].rebuild(); p.shield = [100.0, 20.0] as Array[float]
+		await wait(0.3); await snap("bars")
+		p.upgrades = {}; p.setup("resolve"); g.views[p.id].rebuild()
 	if want("numbers"):
 		p.contract = {}; p.setup("resolve"); place(Vector2(-20, 60), 0.3); p.in_sail = 0; p.speed = 0.0; p.in_guns_free = true; sky(12.0, 0.0)
 		var one := foe("resolve", Vector2(12, 48), 0.3); one.in_guns_free = true

@@ -25,10 +25,6 @@ static func level_for(growth: float) -> int:
 static func grow(port: Dictionary, by: float) -> void:
 	port.growth += by # SimWorld sees to the level
 
-## Ships of this tier are built from this level up.
-static func level_for_tier(tier: int) -> int:
-	return 1 if tier <= 2 else 2
-
 static func refuses(s: ShipState, port: Dictionary) -> bool:
 	return side(port) == LEAGUE and s.outlaw()
 

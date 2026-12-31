@@ -79,7 +79,7 @@ Now: three goods, and prices that **never change**, so one good route pays forev
 
 **b. Contracts.** A board in each port with three at a time: deliver, escort a merchant, hunt a named pirate, smuggle past the patrol, bring fog or repair to a ship in trouble. This teaches every system by using it.
 
-**c. Growing towns.** Deliveries and contracts raise a town through three levels: more houses on the island, better shop, new ships in the yard. It never falls back.
+**c. Growing towns.** Deliveries and contracts raise a town through three levels: more houses on the island, better shop (ships no longer depend on it). It never falls back.
 
 **d. Standing.** Two sides, Merchant League and Free Captains. Good standing opens shops and contracts. Raiding merchants, impossible today, becomes a choice with a price.
 

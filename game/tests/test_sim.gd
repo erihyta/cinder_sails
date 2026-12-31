@@ -172,7 +172,10 @@ func _side_tests() -> void:
 	var fine := Towns.fine(s)
 	check(w.pay_fine(s) and s.gold == 5000 - fine and w.trade(s, "Rum", 5), "a fine of %d g settles it" % fine)
 	s.standing = [0.0, 0.0]
-	check(not w.buy_ship(s, "valiant") and Gear.sold_at(0, "long_guns", 1) == 2, "a small town has no tier 3 ships and no Master gear")
+	check(home.level == 1 and Gear.sold_at(0, "long_guns", 1) == 2, "a small town has no Master gear")
+	s.gold = 5000
+	check(w.buy_ship(s, "valiant") and w.buy_ship(s, "resolve"), "but any ship the captain has the XP and gold for")
+	s.gold = 5000
 	Towns.grow(home, 120.0); run(w, 1.1)
 	check(home.level == 2 and Gear.sold_at(0, "long_guns", 2) == 3 and Gear.sold_at(3, "sea_glass", 1) == 0 and Gear.sold_at(3, "sea_glass", 2) == 1, "a grown town has more to sell")
 	s.standing[Towns.LEAGUE] = 100.0
@@ -229,7 +232,70 @@ func _bank_tests() -> void:
 	check(w.trade(s, "Rum", 1) and s.bank < 200 and s.bank >= 0, "the market is paid from it too")
 	s.gold = 100; var held := s.bank
 	w._sink(s); w.respawn(s)
-	check(s.gold == 85 and s.bank == held, "sinking costs only gold aboard")
+	check(s.gold == 50 and s.bank == held, "sinking costs only gold aboard")
+
+func _upgrade_tests() -> void:
+	var F := ShipState.Faction
+	var w := SimWorld.new()
+	var s := w.add_ship("valiant", F.PLAYER, open_water(w), 0.0, false)
+	s.gold = 100000; s.xp = 99999
+	check(not w.upgrade(s, "Hull"), "no upgrades at sea")
+	s.pos = w.map.ports[0].pos; s.vel = Vector2.ZERO; s.speed = 0.0
+	var plain := s.def.duplicate()
+	for part in Upgrades.PARTS:
+		for i in 4: w.upgrade(s, part)
+	check(Upgrades.total(s.upgrades) == 12 and not w.upgrade(s, "Keel"), "a tier 3 ship takes three levels of each")
+	check(s.def.guns == plain.guns + 1 and s.ready_at[0].size() == s.def.guns and s.loaded(1.0) == plain.guns, "one more cannon a side, and it has to be loaded")
+	check(s.def.hp > plain.hp and s.def.ball > plain.ball and s.def.range > plain.range and s.def.reload < plain.reload and s.def.haste < 1.0 and s.def.speed > plain.speed and s.def.turn > plain.turn and s.def.bars == 3, "every number moves")
+	print("  tier 3, all levels: %d gold" % (100000 - s.gold))
+	# Prices: gentle below tier 6, steep from there.
+	var sums := []
+	for tier: int in [2, 3, 6]:
+		var sum := 0
+		for i in Upgrades.top(tier) * 4: sum += Upgrades.cost(tier, i)
+		sums.append(sum)
+	check(Upgrades.cost(5, 19) < Upgrades.cost(5, 0) * 2.1 and Upgrades.cost(6, 23) > Upgrades.cost(6, 0) * 50, "all levels cost %d, %d and %d gold at tier 2, 3 and 6" % sums)
+	# Shield bars stop hits from their own side only.
+	run(w, 1.0); s.heading = 0.0; s.shield = [s.full_shield(), s.full_shield()]; s.hp = s.def.hp
+	w._damage(s, 50.0, 0.0, 999, false, s.pos + Vector2(0, 30))
+	check(s.hp == float(s.def.hp) and s.shield[1] < s.shield[0], "the starboard bars stop a hit from starboard")
+	w._damage(s, 50.0, 0.0, 999, true)
+	check(s.hp < float(s.def.hp), "fire gets past the bars")
+	var hurt := s.hp
+	s.shield = [0.0, s.full_shield()]
+	w._damage(s, 50.0, 0.0, 999, false, s.pos + Vector2(0, -30))
+	check(s.hp < hurt - 30.0, "and so does a hit on the bare side")
+	s.since_hit = 0.0; run(w, 4.0); var early := s.shield[0]
+	run(w, 24.0)
+	check(early == 0.0 and s.shield[0] == s.full_shield(), "the bars come back once it is quiet")
+	# Sinking and changing ships.
+	s.upgrades = { Hull = 3, Cannons = 1, Crew = 2 }; s.refit(); s.gold = 0
+	w._sink(s); w.respawn(s)
+	check(s.upgrades == { Hull = 2, Crew = 1 } and s.shield[0] == 0.0, "sinking takes a third of each part, rounded up")
+	check(is_equal_approx(s.hp, float(s.def.hp) / 3.0), "the ship is back with a third of its hull")
+	run(w, 90.0)
+	check(s.hp > float(s.def.hp) * 0.95, "port mends it for free in a minute and a half")
+	s.gold = 5000
+	check(w.buy_ship(s, "resolve") and s.upgrades.is_empty() and s.def.bars == 0, "another ship starts without upgrades")
+	w.upgrade(s, "Sails"); w.upgrade(s, "Sails"); w._sink(s); w.respawn(s)
+	check(s.upgrades == { Sails = 2 }, "ships of tier 1 and 2 keep theirs")
+	# What they are worth in a fight between equals.
+	var wins := 0
+	for n in 40:
+		if n == 20:
+			print("  one level of each wins %d of 20 against an equal ship without" % wins)
+			wins = 0
+		var most := 1 + n / 20
+		var f := SimWorld.new(); f.map.heights.fill(-12.0); f.rng.seed = n + 1
+		var a := f.add_ship("valiant", F.PATROL, Vector2.ZERO, n, true)
+		var b := f.add_ship("valiant", F.PIRATE, Vector2(70, 0).rotated(n), n * 2.0, true)
+		a.upgrades = { Hull = most, Cannons = most, Crew = most, Sails = most }; a.setup("valiant"); a.slots = 0
+		for i in 30 * 240:
+			f.step(); f.events.clear()
+			if not a.alive or not b.alive: break
+		wins += int(a.alive and not b.alive)
+	print("  two levels of each win %d of 20 against an equal ship without" % wins)
+	check(wins >= 12, "upgrades matter")
 
 func _harm_tests() -> void:
 	var w := SimWorld.new(); w.map.heights.fill(-12.0)
@@ -287,7 +353,7 @@ func _salvage_tests() -> void:
 	s.gold = 1000; s.hp = 0.0; w._sink(s)
 	var lost := s.pos
 	w.respawn(s)
-	check(s.gold == 850 and s.cargo.is_empty() and w.wrecks.size() == 1, "your own wreck holds what you lost")
+	check(s.gold == 500 and s.cargo.is_empty() and w.wrecks.size() == 1, "your own wreck holds what you lost")
 	s.pos = lost; s.in_dive = true; run(w, 5.0)
 	check(s.gold == 1000 and int(s.cargo.get("Rum", 0)) >= 8, "and it can be fetched back")
 	w._sink(o); run(w, Salvage.WRECK_LIFE + 1.0)
@@ -400,21 +466,24 @@ func _wonder_tests() -> void:
 	var foe := w.add_ship("resolve", F.PIRATE, open_water(w) + Vector2(60, 0), 0.0, true)
 	s.gold = 1000; s.cargo = { Rum = 20 }; s.last_hit_by = foe.id; s.since_hit = 0.0
 	w._sink(s); w.respawn(s)
-	check(s.rival == foe.id and foe.captain != "" and foe.loot.cargo.Rum == 10 and foe.loot.gold == 75 and w.wrecks[-1].cargo.Rum == 10 and s.gold == 850, "a pirate who sinks you takes half")
+	check(s.rival == foe.id and foe.captain != "" and foe.loot.cargo.Rum == 10 and foe.loot.gold == 250 and w.wrecks[-1].cargo.Rum == 10 and s.gold == 500, "a pirate who sinks you takes half")
 	foe.last_hit_by = s.id; foe.since_hit = 0.0; w._sink(foe)
-	check(s.rival == 0 and s.gold == 850 + 200 and w.wrecks[-1].cargo.Rum == 10 and w.wrecks[-1].gold >= 75, "sinking them pays a bounty, and the goods lie in their wreck")
+	check(s.rival == 0 and s.gold == 500 + 200 and w.wrecks[-1].cargo.Rum == 10 and w.wrecks[-1].gold >= 250, "sinking them pays a bounty, and the goods lie in their wreck")
 
 func _init() -> void:
 	var part := OS.get_cmdline_user_args()
-	if not "fight" in part:
+	var all := not ("trade" in part or "ship" in part or "fight" in part) # three parts, to run side by side
+	if all or "trade" in part:
 		_trade_tests()
 		_contract_tests()
 		_side_tests()
+	if all or "ship" in part:
 		_salvage_tests()
 		_wonder_tests()
 		_harm_tests()
 		_bank_tests()
-	if not "trade" in part:
+		_upgrade_tests()
+	if all or "fight" in part:
 		_fight_tests()
 	print("%d failed" % fails)
 	quit(1 if fails else 0)
@@ -782,7 +851,7 @@ func _fight_tests() -> void:
 	check(plain.keys().all(func(k: String) -> bool: return same[k] == plain[k]) and not plain.has("anchor"), "no gear changes nothing, and the catalog is never touched")
 	var dull := Gear.ITEMS.keys().filter(func(id: String) -> bool: return fitted.call(id) == same)
 	check(dull.is_empty(), "every item changes something %s" % [dull])
-	check(is_equal_approx(fitted.call("oak_ribs").hp, roundf(plain.hp * 1.08)) and is_equal_approx(fitted.call("quick_crews").reload, plain.reload * 0.92) and is_equal_approx(fitted.call("heavy_shot").range, plain.range * 0.9), "hull, loading and range follow the item")
+	check(is_equal_approx(fitted.call("oak_ribs").hp, roundf(plain.hp * 1.05)) and is_equal_approx(fitted.call("quick_crews").reload, plain.reload * 0.95) and is_equal_approx(fitted.call("heavy_shot").range, plain.range * 0.94), "hull, loading and range follow the item")
 	var best := 0.0
 	for gun: String in ["quick_crews", "heavy_shot"]:
 		var d: Dictionary = Gear.fit(plain, { Guns = gun, Hull = "oak_ribs" }, { gun: 3, "oak_ribs": 3 })

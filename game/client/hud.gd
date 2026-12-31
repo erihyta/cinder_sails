@@ -14,6 +14,7 @@ const RED := Color(0.90, 0.33, 0.25)
 const GREEN := Color(0.45, 0.78, 0.45)
 const ABILITY_NAMES := { press_sail = "Press Sail", rapid_fire = "Rapid Fire", repair_crew = "Repair Crew", brace = "Brace", mortar = "Mortar" }
 
+const SHIELD := Color(0.45, 0.78, 1.0)
 const HARM_LIFE := 1.3 ## seconds a damage number stays after it last grew
 const BARREL_SHORT: Array[String] = ["Blast", "Fire", "Repair", "Fog", "Ram", "Whirl"]
 const BARREL_ABOUT: Array[String] = [
@@ -40,6 +41,7 @@ var _full: CheckButton
 var _numbers: OptionButton
 var _admin: Control
 var _purse: Label
+var _giving_up := "" ## ship asked for once, while the one in hand has upgrades to lose
 var _tab := "Market" ## page of the port screen
 var _deal_note := "" ## what the last trade came to
 var _stale := 0.0 ## seconds since the port screen was filled
@@ -207,16 +209,17 @@ func _rival_card(o: Vector2) -> bool:
 
 ## A piece of coast without a name. The treasure is at the cross.
 ## Hits on the same ship by the same hand soon after each other add up in one number.
-func add_harm(ship: int, by: int, amount: float) -> void:
+func add_harm(ship: int, by: int, amount: float, stopped := 0.0) -> void:
 	var me: int = game.player.id
 	if harm_shown == 0 or harm_shown == 1 and me not in [ship, by] or not game.views.has(ship):
 		return
 	for n in _harm:
 		if n.ship == ship and n.by == by and _clock - n.born < 1.2:
-			n.amount += amount
+			n.amount += amount + stopped
+			n.stopped += stopped
 			n.told = _clock
 			return
-	_harm.append({ ship = ship, by = by, amount = amount, born = _clock, told = _clock, at = game.views[ship].position, side = (_harm.size() * 7 % 5 - 2) * 13.0 })
+	_harm.append({ ship = ship, by = by, amount = amount + stopped, stopped = stopped, born = _clock, told = _clock, at = game.views[ship].position, side = (_harm.size() * 7 % 5 - 2) * 13.0 })
 
 func _harm_numbers() -> void:
 	var cam: Camera3D = game.rig.cam
@@ -237,6 +240,7 @@ func _harm_numbers() -> void:
 		var big := clampf(sqrt(float(n.amount)) * 1.1, 0.0, 16.0)
 		var mine: bool = n.by == me.id and n.ship != me.id
 		var paint := RED.lightened(0.15) if n.ship == me.id else (GOLD if mine else DIM)
+		if n.stopped > float(n.amount) * 0.5: paint = SHIELD # the bars took most of it
 		var a := clampf((HARM_LIFE - age) / 0.5, 0.0, 1.0)
 		var c := cam.unproject_position(at) + Vector2(n.side, -30.0 - 34.0 * (_clock - n.born))
 		_text(c, "%d" % roundi(n.amount), roundi((18.0 + big if n.ship == me.id or mine else 17.0) * pop), Color(paint, a), BOLD, 0.5, Color(0, 0.05, 0.08, a * 0.85))
@@ -330,7 +334,7 @@ func _gunnery(c: Vector2) -> void:
 		var wait := p.barrel_cd[carried[i]]
 		var held: bool = game.aiming_barrel == carried[i]
 		_text(at, "%s  %s" % [skill_name(carried[i]), "[%d]" % (i + 1) if wait <= 0.0 else "%.0fs" % ceilf(wait)], 17, GREEN if carried[i] == SimWorld.Barrel.RAM and p.dash > 0.0 else PAPER if held else (GOLD if wait <= 0.0 else DIM), BOLD, 0.5)
-		_bar(Rect2(at + Vector2(-88, 8), Vector2(176, 5)), 1.0 - wait / float(b.cd), GOLD if wait <= 0.0 else Color(0.70, 0.56, 0.32))
+		_bar(Rect2(at + Vector2(-88, 8), Vector2(176, 5)), 1.0 - wait / (float(b.cd) * float(p.def.haste)), GOLD if wait <= 0.0 else Color(0.70, 0.56, 0.32))
 	for side in 2:
 		var way := side * 2.0 - 1.0
 		var n: int = p.def.guns
@@ -345,6 +349,7 @@ func _gunnery(c: Vector2) -> void:
 			draw_rect(cell, Color(0, 0, 0, 0.45))
 			var tall := cell.size.y * clampf(done, 0.0, 1.0)
 			draw_rect(Rect2(cell.position.x, cell.end.y - tall, cell.size.x, tall), GOLD if done >= 1.0 else Color(0.70, 0.56, 0.32))
+		_shield_bars(p, side, Rect2(x, c.y + 11, 176, 6))
 	_text(Vector2(c.x - 194, c.y + 34), "%s shot  [R]" % ("Round" if p.in_ammo == ShipState.Ammo.ROUND else "Chain"), 17, PAPER, MEDIUM, 0.5)
 	var ready_ab := p.ability_cd <= 0.0
 	var label: String = ABILITY_NAMES[p.def.ability]
@@ -357,6 +362,14 @@ func _gunnery(c: Vector2) -> void:
 		draw_rect(r, Color(0.94, 0.89, 0.76) if set_ else Color(0, 0, 0, 0.40))
 		draw_line(r.position, r.position + Vector2(w, 0), LINE, 2.0)
 	_text(Vector2(c.x, c.y + 46), ["Furled", "Quarter sail", "Half sail", "Full sail"][p.in_sail] if p.shiver <= 0.0 else "Sails shiver", 16, PAPER if p.shiver <= 0.0 else RED.lightened(0.25), BOLD, 0.5)
+
+## The bars left on one side, 0 port or 1 starboard.
+func _shield_bars(s: ShipState, side: int, r: Rect2) -> void:
+	var n: int = s.def.bars
+	for i in n:
+		var cell := Rect2(r.position.x + i * r.size.x / n + 1.0, r.position.y, r.size.x / n - 2.0, r.size.y)
+		draw_rect(cell, Color(0, 0, 0, 0.45))
+		draw_rect(Rect2(cell.position, Vector2(cell.size.x * clampf(s.shield[side] / float(s.def.bar) - i, 0.0, 1.0), cell.size.y)), SHIELD)
 
 func _minimap(r: Rect2) -> void:
 	_card(r.grow(6.0))
@@ -421,6 +434,9 @@ func _ship_tags() -> void:
 		elif s.id == game.player.contract.get("ship", 0):
 			_text(c - Vector2(0, 26), { escort = "ESCORT", hunt = "WANTED", help = "NEEDS REPAIR", raid = "PRIZE" }[game.player.contract.kind], 17, GREEN, BOLD, 0.5)
 		_bar(Rect2(c - Vector2(34, 0), Vector2(68, 6)), s.hp / float(s.def.hp), RED if hostile else GREEN)
+		if s.def.bars > 0:
+			_shield_bars(s, 0, Rect2(c + Vector2(-34, 8), Vector2(33, 4)))
+			_shield_bars(s, 1, Rect2(c + Vector2(1, 8), Vector2(33, 4)))
 	if _hit > 0.0:
 		var m := get_local_mouse_position()
 		for i in 4:
@@ -584,14 +600,16 @@ func _fill_port() -> void:
 	var tabs := HBoxContainer.new()
 	tabs.add_theme_constant_override("separation", 8)
 	_body.add_child(tabs)
-	for t: String in ["Market", "Contracts", "Shipyard", "Skills", "Gear"]:
-		var b := _button(tabs, t, t != _tab, func() -> void: _tab = t)
+	for t: String in ["Market", "Contracts", "Shipyard", "Upgrades", "Skills", "Gear"]:
+		var b := _button(tabs, t, t != _tab, func() -> void:
+			_tab = t
+			_giving_up = "")
 		b.custom_minimum_size.x = 130
 		b.add_theme_color_override("font_disabled_color", GOLD)
 	var side := Towns.side(port)
 	var next := float(Towns.GROWTH[port.level]) if port.level < Towns.GROWTH.size() else 0.0
 	_label(_body, "%s town, level %d%s   ·   your standing: League %+d, Free Captains %+d" % [Towns.SIDE_NAMES[side], port.level, "  (%d of %d to the next)" % [port.growth, next] if next > 0.0 else "", roundi(p.standing[0]), roundi(p.standing[1])], 18, PAPER)
-	if Towns.refuses(p, port) and _tab in ["Market", "Contracts", "Shipyard"]:
+	if Towns.refuses(p, port) and _tab in ["Market", "Contracts", "Shipyard", "Upgrades"]:
 		_label(_body, "The League does not deal with outlaws. Pay for the harm done, or trade with the Free Captains.", 21, RED.lightened(0.25))
 		_button(_body, "Pay the fine  %d g" % Towns.fine(p), p.purse() >= Towns.fine(p), func() -> void: sim.pay_fine(p)).size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		_panel.reset_size()
@@ -599,7 +617,8 @@ func _fill_port() -> void:
 	match _tab:
 		"Market": _fill_market(p, sim, port)
 		"Contracts": _fill_board(p, sim, port)
-		"Shipyard": _fill_yard(p, sim, port)
+		"Shipyard": _fill_yard(p, sim)
+		"Upgrades": _fill_upgrades(p, sim)
 		"Skills": _fill_skills(p, sim)
 		"Gear": _fill_gear(p, sim, port)
 	_panel.reset_size()
@@ -665,6 +684,34 @@ func _fill_board(p: ShipState, sim: SimWorld, port: Dictionary) -> void:
 		_button(line, "Take" if no == "" else no, no == "", func() -> void: Contracts.take(sim, p, c.id)).custom_minimum_size.x = 210
 	_label(_body, "One contract at a time. The board changes every minute or two.", 18, DIM)
 
+func _fill_upgrades(p: ShipState, sim: SimWorld) -> void:
+	var top := Upgrades.top(p.def.tier)
+	var cost := sim.upgrade_cost(p)
+	var rows := GridContainer.new()
+	rows.columns = 4
+	rows.add_theme_constant_override("h_separation", 26)
+	rows.add_theme_constant_override("v_separation", 14)
+	_body.add_child(rows)
+	for part in Upgrades.PARTS:
+		var have := int(p.upgrades.get(part, 0))
+		_label(rows, part, 24, GOLD)
+		var cells := HBoxContainer.new()
+		cells.custom_minimum_size = Vector2(top * 30, 0)
+		rows.add_child(cells)
+		for i in top:
+			var cell := ColorRect.new()
+			cell.color = GOLD if i < have else Color(1, 1, 1, 0.12)
+			cell.custom_minimum_size = Vector2(24, 12)
+			cell.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			cells.add_child(cell)
+		_label(rows, Upgrades.ABOUT[part], 18, PAPER, true)
+		if have >= top:
+			_button(rows, "Full", false, Callable()).custom_minimum_size.x = 170
+		else:
+			_button(rows, "Level %d   %d g" % [have + 1, cost], p.purse() >= cost, func() -> void: sim.upgrade(p, part)).custom_minimum_size.x = 170
+	_label(_body, "A ship of tier %d takes %d level%s of each. Every level bought makes the next a little dearer%s." % [p.def.tier, top, "" if top == 1 else "s", ", and from tier 6 on much dearer" if p.def.tier < Upgrades.LATE_TIER else ""], 18, DIM)
+	_label(_body, "Upgrades stay with the ship: another ship starts without them, and sinking costs a third of each from tier 3 on.", 18, DIM)
+
 func _fill_skills(p: ShipState, sim: SimWorld) -> void:
 	var racks := GridContainer.new()
 	racks.columns = SimWorld.BARRELS.size() + 1
@@ -682,11 +729,12 @@ func _fill_skills(p: ShipState, sim: SimWorld) -> void:
 	for kind in SimWorld.BARRELS.size():
 		_label(_body, "%s   %s" % [skill_name(kind), BARREL_ABOUT[kind]], 18, PAPER if p.carries(kind) else DIM)
 
-func _fill_yard(p: ShipState, sim: SimWorld, port: Dictionary) -> void:
+func _fill_yard(p: ShipState, sim: SimWorld) -> void:
 	var ships := GridContainer.new()
 	ships.columns = 4
 	ships.add_theme_constant_override("h_separation", 16)
 	_body.add_child(ships)
+	_label(_body, "A new ship takes the place of the one you have, and its upgrades are lost with it. Gear and skills come along.", 18, DIM)
 	for d in ShipCatalog.playable():
 		_label(ships, "T%d   %s" % [d.tier, d.name], 20, GOLD if d.id == p.def.id else PAPER)
 		_label(ships, "%s · %s" % [(d.cls as String).capitalize(), d.hull], 18, DIM, true)
@@ -695,11 +743,13 @@ func _fill_yard(p: ShipState, sim: SimWorld, port: Dictionary) -> void:
 			_button(ships, "Yours", false, Callable())
 		elif p.xp < int(d.xp):
 			_button(ships, "%d XP needed" % d.xp, false, Callable())
-		elif port.level < Towns.level_for_tier(d.tier):
-			_button(ships, "Town level %d" % Towns.level_for_tier(d.tier), false, Callable())
 		else:
 			var cost := sim.ship_cost(p, d)
-			_button(ships, "%d g" % cost if cost > 0 else "Take", p.purse() >= cost and p.cargo_used() <= int(d.cargo), func() -> void: sim.buy_ship(p, d.id))
+			var sure: bool = _giving_up == d.id or p.upgrades.is_empty()
+			var b := _button(ships, ("%d g" % cost if cost > 0 else "Take") if _giving_up != d.id else "Give up %d upgrade%s?" % [Upgrades.total(p.upgrades), "" if Upgrades.total(p.upgrades) == 1 else "s"], p.purse() >= cost and p.cargo_used() <= int(d.cargo), func() -> void:
+				_giving_up = "" if sure else str(d.id)
+				if sure: sim.buy_ship(p, d.id))
+			if _giving_up == d.id: b.add_theme_color_override("font_color", RED.lightened(0.25))
 
 ## Six places in two columns. Every row: what it is, what it does, and what can be done here.
 func _fill_gear(p: ShipState, sim: SimWorld, port: Dictionary) -> void:

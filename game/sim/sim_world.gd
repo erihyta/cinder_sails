@@ -16,6 +16,11 @@ const BATTERY := 0.62 ## length of the gun deck, as a share of the ship
 const CREW := 0.12 ## how much faster or slower a gun may load each time
 const SPREAD := 0.5 ## length of the line a broadside lands on, as a share of the gun deck
 const SAFE_RADIUS := 85.0
+const BACK_HULL := 1.0 / 3.0 ## of its hull a ship has when it is back from sinking
+const DOCK_MEND := 0.01 ## of the hull a second, free, while lying in port
+const BAR_CALM := 8.0 ## seconds without a hit before shield bars come back
+const BAR_TIME := 6.0 ## seconds a bar takes, on both sides at once
+const LOST_GOLD := 0.5 ## share of the gold aboard that goes down with the ship
 const HARM_EVERY := 1.0 / 3.0 ## seconds
 const PORT_REACH := 34.0 ## metres from the dock at which a ship can trade
 const CELL := 32.0 ## size of the squares that sort ships for hit checks
@@ -72,7 +77,7 @@ var storm := 0.0 ## 0 fair .. 1 full storm
 var ships := {} ## id -> ShipState
 var shots: Array[Dictionary] = []
 var crates: Array[Dictionary] = []
-var harm := {} ## hull lost since it was last told: Vector2i(ship, by) -> points
+var harm := {} ## hull lost since it was last told: Vector2i(ship, by) -> (hull, stopped by the bars)
 var ghost_done := false ## the ghost ship has shown itself tonight
 var bottles: Array[Dictionary] = [] ## see Salvage, as are the wrecks
 var wrecks: Array[Dictionary] = []
@@ -323,8 +328,8 @@ func _bump(a: ShipState, b: ShipState, at_a: Vector2, at_b: Vector2, n: Vector2,
 	var to_a := minf(hb * dash_b + ha * float(a.def.ram_back), float(a.def.hp) * RAM_MOST)
 	var was_a := a.hp
 	var was_b := b.hp
-	if to_b > 0.0: _damage(b, to_b, 0.06 * qa, a.id)
-	if to_a > 0.0: _damage(a, to_a, 0.06 * qb, b.id)
+	if to_b > 0.0: _damage(b, to_b, 0.06 * qa, a.id, false, a.pos)
+	if to_a > 0.0: _damage(a, to_a, 0.06 * qb, b.id, false, b.pos)
 	if qa + qb > 0.0:
 		events.append({ type = "ram", pos = (at_a + at_b) * 0.5, ship = a.id if qa >= qb else b.id, other = b.id if qa >= qb else a.id, damage = was_b - b.hp if qa >= qb else was_a - a.hp })
 	else:
@@ -366,15 +371,20 @@ func _timers(s: ShipState, dt: float) -> void:
 		if s.def.ability == "repair_crew":
 			s.hp = minf(s.def.hp, s.hp + float(s.def.hp) * 0.25 / 8.0 * dt)
 	s.hp = minf(s.def.hp, s.hp + float(s.def.hp) * float(s.def.mend) / 60.0 * dt)
+	if s.def.bars > 0 and s.since_hit > BAR_CALM:
+		for i in 2:
+			s.shield[i] = minf(s.full_shield(), s.shield[i] + float(s.def.bar) * float(s.def.knit) / BAR_TIME * dt)
+	if not s.ai and s.since_hit > BAR_CALM and s.hp < float(s.def.hp) and s.vel.length() < 2.0 and not port_in_reach(s).is_empty():
+		s.hp = minf(s.def.hp, s.hp + float(s.def.hp) * DOCK_MEND * dt)
 	if s.since_hit > 8.0 and not s.stricken:
 		s.sail_hp = minf(1.0, s.sail_hp + 0.03 * dt)
-		s.hp = minf(s.def.hp, s.hp + float(s.def.hp) * 0.004 * dt)
+		s.hp = minf(s.def.hp, s.hp + float(s.def.hp) * 0.004 * float(s.def.tend) * dt)
 	if s.in_ability and s.ability_cd <= 0.0:
 		if s.def.ability == "mortar":
 			_fire_mortar(s)
 		else:
 			s.ability_time = ABILITY_TIME[s.def.ability]
-			s.ability_cd = ABILITY_CD[s.def.ability]
+			s.ability_cd = ABILITY_CD[s.def.ability] * float(s.def.haste)
 			events.append({ type = "ability", ship = s.id, ability = s.def.ability })
 
 ## Firing is per gun: while a side's fire input is on, every gun that is loaded and
@@ -497,7 +507,7 @@ func _fire_mortar(s: ShipState) -> void:
 		return
 	var to := at - s.pos
 	var dist := to.length()
-	s.ability_cd = m.reload
+	s.ability_cd = float(m.reload) * float(s.def.haste)
 	_shoot(s, s.pos, to.normalized(), dist, MORTAR_SPEED, 3.0, dist * 0.42, m.damage, m.radius, ShipState.Ammo.ROUND)
 	events.append({ type = "mortar", ship = s.id, pos = s.pos, target = at, time = dist / MORTAR_SPEED, radius = m.radius })
 
@@ -552,7 +562,7 @@ func _throw(s: ShipState, kind: int) -> void:
 	if kind == Barrel.RAM:
 		s.dash = BARRELS[kind].life
 		s.shiver = 0.0
-		s.barrel_cd[kind] = BARRELS[kind].cd
+		s.barrel_cd[kind] = float(BARRELS[kind].cd) * float(s.def.haste)
 		events.append({ type = "dash", ship = s.id })
 		return
 	var at := throw_landing(s, kind, s.in_throw)
@@ -566,7 +576,7 @@ func _throw(s: ShipState, kind: int) -> void:
 		Barrel.FIRE: power *= broadside / float(s.def.reload)
 	var dist := at.distance_to(s.pos)
 	var flight := throw_time(dist)
-	s.barrel_cd[kind] = b.cd
+	s.barrel_cd[kind] = float(b.cd) * float(s.def.haste)
 	_shoot(s, s.pos, (at - s.pos).normalized(), dist, dist / flight, 3.0, maxf(dist * 0.32, 4.0), power, b.radius, ShipState.Ammo.ROUND)
 	shots[-1].barrel = kind
 	events.append({ type = "throw", ship = s.id, pos = s.pos, target = at, time = flight, radius = b.radius, barrel = kind })
@@ -632,7 +642,7 @@ func _move_shots(dt: float) -> void:
 				hit = _ball_hit(b.pos, b.h, ships.get(b.owner), near)
 			if hit != null:
 				var chain: bool = b.ammo == ShipState.Ammo.CHAIN
-				_damage(hit, float(b.dmg) * (0.3 if chain else 1.0), 0.028 * 1600.0 / float(hit.def.hp) if chain else 0.004, b.owner)
+				_damage(hit, float(b.dmg) * (0.3 if chain else 1.0), 0.028 * 1600.0 / float(hit.def.hp) if chain else 0.004, b.owner, false, (b.pos as Vector2) - (b.dir as Vector2) * 10.0)
 				events.append({ type = "hit", pos = b.pos, height = b.h, dir = b.dir, ship = hit.id, by = b.owner })
 				gone = true
 			elif b.t >= 1.0 or map.height_at(b.pos) > b.h:
@@ -666,7 +676,7 @@ func _blast(b: Dictionary) -> void:
 			continue
 		var d := maxf(0.0, s.pos.distance_to(b.pos) - float(s.def.beam) * 0.5)
 		if d < b.radius:
-			_damage(s, float(b.dmg) * lerpf(1.0, 0.4, d / b.radius), 0.08, b.owner)
+			_damage(s, float(b.dmg) * lerpf(1.0, 0.4, d / b.radius), 0.08, b.owner, false, b.pos)
 			if b.barrel >= 0:
 				_shove(s, b.pos, 1.0 - 0.6 * d / b.radius)
 
@@ -774,7 +784,8 @@ func danger_between(a: Vector2, b: Vector2, room: float) -> bool:
 				return true
 	return false
 
-func _damage(s: ShipState, amount: float, sail: float, by: int, burning := false) -> void:
+## `from` = where it comes from, so the bars of that side can stop it. Fire and rocks get past them.
+func _damage(s: ShipState, amount: float, sail: float, by: int, burning := false, from := Vector2.INF) -> void:
 	if not s.alive:
 		return
 	if s.stricken: # strays from the fight around it should not undo the captain's work
@@ -790,7 +801,13 @@ func _damage(s: ShipState, amount: float, sail: float, by: int, burning := false
 	if burning:
 		amount *= 1.0 - float(s.def.fire_guard)
 	var pair := Vector2i(s.id, by)
-	harm[pair] = float(harm.get(pair, 0.0)) + minf(amount, s.hp)
+	var stopped := 0.0
+	if s.def.bars > 0 and from != Vector2.INF:
+		var side := int((from - s.pos).dot(s.starboard()) > 0.0)
+		stopped = minf(amount, s.shield[side])
+		s.shield[side] -= stopped
+		amount -= stopped
+	harm[pair] = (harm.get(pair, Vector2.ZERO) as Vector2) + Vector2(minf(amount, s.hp), stopped)
 	s.hp -= amount
 	s.sail_hp = maxf(0.0, s.sail_hp - sail * (1.0 - float(s.def.sail_guard)))
 	if s.hp <= 0.0:
@@ -800,7 +817,7 @@ func _damage(s: ShipState, amount: float, sail: float, by: int, burning := false
 func _tell_harm() -> void:
 	for pair: Vector2i in harm:
 		if ships.has(pair.x):
-			events.append({ type = "harm", ship = pair.x, by = pair.y, amount = harm[pair], pos = ships[pair.x].pos })
+			events.append({ type = "harm", ship = pair.x, by = pair.y, amount = harm[pair].x, stopped = harm[pair].y, pos = ships[pair.x].pos })
 	harm.clear()
 
 func _sink(s: ShipState) -> void:
@@ -1000,6 +1017,21 @@ func bank_gold(s: ShipState) -> bool:
 	s.gold = 0
 	return true
 
+func upgrade_cost(s: ShipState) -> int:
+	var port := port_in_reach(s)
+	return roundi(Upgrades.cost(s.def.tier, Upgrades.total(s.upgrades)) * (Towns.price_factor(s, port) if not port.is_empty() else 1.0))
+
+func upgrade(s: ShipState, part: String) -> bool:
+	var port := port_in_reach(s)
+	var have := int(s.upgrades.get(part, 0))
+	if port.is_empty() or Towns.refuses(s, port) or part not in Upgrades.PARTS or have >= Upgrades.top(s.def.tier) or s.purse() < upgrade_cost(s):
+		return false
+	s.pay(upgrade_cost(s))
+	s.upgrades[part] = have + 1
+	s.refit()
+	events.append({ type = "refit", ship = s.id })
+	return true
+
 func ship_cost(s: ShipState, d: Dictionary) -> int:
 	var port := port_in_reach(s)
 	return roundi(int(d.cost) * (Towns.price_factor(s, port) if not port.is_empty() else 1.0) / 10.0) * 10
@@ -1009,9 +1041,10 @@ func buy_ship(s: ShipState, ship_id: String) -> bool:
 	if port.is_empty() or Towns.refuses(s, port) or not ShipCatalog.has(ship_id) or s.def.id == ship_id:
 		return false
 	var d := ShipCatalog.by_id(ship_id)
-	if d.status != "playable" or port.level < Towns.level_for_tier(d.tier) or s.purse() < ship_cost(s, d) or s.xp < int(d.xp) or s.cargo_used() > int(d.cargo):
+	if d.status != "playable" or s.purse() < ship_cost(s, d) or s.xp < int(d.xp) or s.cargo_used() > int(d.cargo):
 		return false
 	s.pay(ship_cost(s, d))
+	s.upgrades = {} # they stay with the old ship
 	s.setup(ship_id)
 	events.append({ type = "refit", ship = s.id })
 	return true
@@ -1023,10 +1056,13 @@ func grant(s: ShipState, gold: int, xp: int) -> void:
 
 func respawn(s: ShipState) -> void:
 	var port := map.nearest_port(s.pos)
-	var lost := int(s.gold * 0.15)
+	var lost := int(s.gold * LOST_GOLD)
 	var robbed := Wonders.rob(self, s, lost) if s.since_hit < 20.0 else 0
 	Salvage.leave_own(self, s, lost - robbed)
+	s.upgrades = Upgrades.after_sinking(s.def.tier, s.upgrades)
 	s.setup(s.def.id)
+	s.hp = float(s.def.hp) * BACK_HULL
+	s.shield = [0.0, 0.0]
 	s.gold -= lost
 	s.cargo.clear()
 	s.paid.clear()

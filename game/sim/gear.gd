@@ -11,19 +11,19 @@ const CHARM_PRICE := 2500
 
 ## by = per cent for each grade. how: "more" multiplies a number every ship has, "is" sets
 ## one of EXTRA. also = a fixed change on top. Charms have one grade and change a rule.
-## Hull and firepower together stay near 20% at best, so tier and seamanship decide fights.
+## Plain numbers stay small here, because upgrades (Upgrades) already give those.
 const ITEMS := {
-	long_guns = { place = "Guns", name = "Long guns", text = "+%d%% range", how = "more", stat = "range", by = [6, 9, 12] },
-	quick_crews = { place = "Guns", name = "Quick crews", text = "loads in %d%% less time", how = "less", stat = "reload", by = [4, 6, 8] },
-	heavy_shot = { place = "Guns", name = "Heavy shot", text = "+%d%% damage, 10%% less range", how = "more", stat = "ball", by = [6, 9, 12], also = { range = -10 } },
+	long_guns = { place = "Guns", name = "Long guns", text = "+%d%% range", how = "more", stat = "range", by = [4, 6, 8] },
+	quick_crews = { place = "Guns", name = "Quick crews", text = "loads in %d%% less time", how = "less", stat = "reload", by = [3, 4, 5] },
+	heavy_shot = { place = "Guns", name = "Heavy shot", text = "+%d%% damage, 6%% less range", how = "more", stat = "ball", by = [4, 6, 8], also = { range = -6 } },
 	studding_sails = { place = "Sails", name = "Studding sails", text = "+%d%% speed downwind", how = "is", stat = "downwind", by = [4, 6, 8] },
 	lateen_cut = { place = "Sails", name = "Lateen cut", text = "+%d%% speed into the wind", how = "is", stat = "upwind", by = [10, 15, 20] },
 	storm_canvas = { place = "Sails", name = "Storm canvas", text = "sails take %d%% less damage", how = "is", stat = "sail_guard", by = [25, 38, 50] },
-	copper_bottom = { place = "Hull", name = "Copper bottom", text = "+%d%% speed", how = "more", stat = "speed", by = [3, 4, 6] },
-	oak_ribs = { place = "Hull", name = "Oak ribs", text = "+%d%% hull", how = "more", stat = "hp", by = [4, 6, 8] },
+	copper_bottom = { place = "Hull", name = "Copper bottom", text = "+%d%% speed", how = "more", stat = "speed", by = [2, 3, 4] },
+	oak_ribs = { place = "Hull", name = "Oak ribs", text = "+%d%% hull", how = "more", stat = "hp", by = [3, 4, 5] },
 	wet_hides = { place = "Hull", name = "Wet hides", text = "fire hurts %d%% less", how = "is", stat = "fire_guard", by = [25, 38, 50] },
 	iron_ram = { place = "Bow", name = "Iron ram", text = "+%d%% ramming, half the harm to you", how = "is", stat = "ram", by = [25, 38, 50], sets = { ram_back = 0.25 } },
-	spritsail = { place = "Bow", name = "Spritsail", text = "+%d%% turning", how = "more", stat = "turn", by = [5, 7, 10] },
+	spritsail = { place = "Bow", name = "Spritsail", text = "+%d%% turning", how = "more", stat = "turn", by = [4, 6, 8] },
 	bow_anchor = { place = "Bow", name = "Bow anchor", text = "hold Space: turn %d%% faster, lose way", how = "is", stat = "anchor", by = [80, 115, 150] },
 	master_gunner = { place = "Officer", name = "Master gunner", text = "guns swing %d%% wider", how = "more", stat = "traverse", by = [10, 15, 20] },
 	carpenter = { place = "Officer", name = "Carpenter", text = "mends %d%% of the hull a minute, even in a fight", how = "is", stat = "mend", by = [8, 12, 16] },
@@ -65,7 +65,7 @@ static func about(id: String, grade: int) -> String:
 	return item.text % item.by[maxi(grade, 1) - 1] if "%d" in item.text else item.text
 
 ## The catalog's ship with these items aboard. fitted: place -> id, owned: id -> grade.
-static func fit(ship: Dictionary, fitted: Dictionary, owned: Dictionary) -> Dictionary:
+static func fit(ship: Dictionary, fitted: Dictionary, owned: Dictionary, levels := {}) -> Dictionary:
 	var d := ship.duplicate()
 	d.merge(EXTRA)
 	for place: String in fitted:
@@ -79,6 +79,7 @@ static func fit(ship: Dictionary, fitted: Dictionary, owned: Dictionary) -> Dict
 		for stat: String in item.get("also", {}):
 			d[stat] *= 1.0 + item.also[stat] / 100.0
 		d.merge(item.get("sets", {}), true)
+	Upgrades.fit(d, levels)
 	d.hp = roundf(d.hp)
 	d.cargo = roundf(d.cargo)
 	return d

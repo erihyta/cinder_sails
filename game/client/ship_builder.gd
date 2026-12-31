@@ -15,7 +15,7 @@ const LAMP := Color(1.0, 0.80, 0.42, 0.0) # alpha 0 = lit at night, see solid.gd
 const FLAT_UV := Vector2(0.1, 0.03) # middle of a plank: no seam on small parts
 
 static var sway := 0.0 ## set while building plants: how far wind moves them per metre of height
-static var _meshes := {} ## catalog id -> {hull, sails, jibs, flag}, shared by sister ships
+static var _meshes := {} ## ship and what is built on -> {hull, sails, jibs, flag}, shared by sister ships
 
 class Model:
 	var root: Node3D
@@ -31,7 +31,7 @@ static func build(d: Dictionary, paint: Dictionary) -> Model:
 	m.root = Node3D.new()
 	var L: float = d.length
 	var freeboard := deck_height(d)
-	var set_: Dictionary = _meshes.get_or_add(d.id, {})
+	var set_: Dictionary = _meshes.get_or_add("%s %d %s" % [d.id, d.guns, d.get("built", "")], {})
 	if set_.is_empty():
 		_bake(d, set_)
 	m.mast_height = set_.mast_height
@@ -75,6 +75,9 @@ static func _bake(d: Dictionary, out: Dictionary) -> void:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	_hull(st, d, L, B)
 	_fittings(st, d, L, B)
+	var built: Array = d.get("built", [0, 0])
+	_iron(st, d, L, B, built[0])
+	var wide := 1.0 + 0.035 * int(built[1]) # better sails are bigger
 	var y := deck_height(d)
 	var n: int = d.rig.length()
 	out.sails = []
@@ -108,7 +111,7 @@ static func _bake(d: Dictionary, out: Dictionary) -> void:
 				var f := k / 8.0 * 0.92
 				_cylinder(st, a.lerp(top, f), b.lerp(top, f), 0.018, 0.018, ROPE, 3)
 			_cylinder(st, Vector3(x - L * 0.10, y + 0.4, side * _half_beam(clampf(0.4 + x / L, 0.0, 1.0), B) * 0.97), Vector3(x - h * 0.028, y + h * 0.98, 0), 0.02, 0.016, ROPE, 3)
-		out.sails.append(_square_sails(L, B, h, n, i == n / 2 or n == 1) if kind == "s" else _fore_aft_sail(L / maxf(n, 1.6), h, kind == "l", i == n / 2))
+		out.sails.append(_square_sails(L, B, h, n, i == n / 2 or n == 1, wide) if kind == "s" else _fore_aft_sail(L / maxf(n, 1.6) * wide, h, kind == "l", i == n / 2))
 	out.jibs.append(_jib(L, y, out.mast_height, n, 1.0))
 	if n > 1:
 		out.jibs.append(_jib(L, y, out.mast_height, n, 0.62))
@@ -194,6 +197,15 @@ static func _guns(st: SurfaceTool, d: Dictionary, L: float, B: float, top: float
 				_quad(st, hinge + Vector3(-s, k, 0), hinge + Vector3(s, k, 0), lip + Vector3(s, k, 0), lip + Vector3(-s, k, 0), paint.lightened(0.10) if k > 0.0 else Color(0.62, 0.16, 0.12), k > 0.0)
 			_cylinder(st, Vector3(x, y, side * (z - 0.3)), Vector3(x, y + 0.03, side * (z + 0.42 + L * 0.008)), s * 0.50, s * 0.38, IRON, 7)
 			_cylinder(st, Vector3(x, y + 0.03, side * (z + 0.36 + L * 0.008)), Vector3(x, y + 0.03, side * (z + 0.46 + L * 0.008)), s * 0.50, s * 0.50, IRON, 7)
+
+## Iron straps over the planks, two more on each side for every level of the hull.
+static func _iron(st: SurfaceTool, d: Dictionary, L: float, B: float, level: int) -> void:
+	var top := deck_height(d)
+	var per := ceili(float(d.guns) / int(d.decks))
+	for k in level * 2:
+		var t := lerpf(0.20, 0.80, roundf((k + 0.5) / (level * 2) * per) / per) # between two gun ports
+		for side: float in [-1.0, 1.0]:
+			_box(st, Vector3((t - 0.5) * L, top * 0.68 + _sheer(t, L) * 0.7, side * _half_beam(t, B) * 1.0), Vector3(0.10 + L * 0.004, top * 0.25, 0.12), IRON.lightened(0.28))
 
 ## Everything standing on or hung from the hull.
 static func _fittings(st: SurfaceTool, d: Dictionary, L: float, B: float) -> void:
@@ -281,12 +293,12 @@ static func _boat(st: SurfaceTool, c: Vector3, span: float, w: float, col := Col
 # --- Sails ------------------------------------------------------------------
 
 ## Three tapering courses on yards. Surface 0 = canvas, 1 = spars.
-static func _square_sails(L: float, B: float, h: float, n: int, marked: bool) -> ArrayMesh:
+static func _square_sails(L: float, B: float, h: float, n: int, marked: bool, wide := 1.0) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var sp := SurfaceTool.new()
 	sp.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var w0 := minf(B * 1.18, L * 0.36) + 0.4 / n
+	var w0 := (minf(B * 1.18, L * 0.36) + 0.4 / n) * wide
 	var bands := [[0.50, 0.16, 1.0], [0.79, 0.53, 0.82], [0.97, 0.81, 0.58]]
 	for b: Array in bands:
 		var y1: float = h * b[0]
