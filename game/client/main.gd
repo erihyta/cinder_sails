@@ -405,17 +405,28 @@ func quit_game() -> void:
 	_save_captain()
 	get_tree().quit()
 
-func save_settings() -> void:
+## Only what the player has changed is written, so the rest keeps its default.
+func save_setting(key: String, value: Variant) -> void:
 	if not persist:
 		return
 	var f := ConfigFile.new()
-	f.set_value("view", "aim_path", guide.look)
+	f.load(SETTINGS)
+	f.set_value("view", key, value)
 	f.save(SETTINGS)
+
+func is_fullscreen() -> bool:
+	return get_window().mode in [Window.MODE_FULLSCREEN, Window.MODE_EXCLUSIVE_FULLSCREEN]
+
+func set_fullscreen(on: bool) -> void:
+	if on != is_fullscreen():
+		get_window().mode = Window.MODE_EXCLUSIVE_FULLSCREEN if on else Window.MODE_WINDOWED
 
 func _load_settings() -> void:
 	var f := ConfigFile.new()
 	if persist and f.load(SETTINGS) == OK:
 		guide.look = clampi(int(f.get_value("view", "aim_path", guide.look)), 0, AimGuide.LOOKS.size() - 1)
+		if f.has_section_key("view", "fullscreen") and not OS.has_feature("mobile"):
+			set_fullscreen(bool(f.get_value("view", "fullscreen")))
 
 func _save_captain() -> void:
 	_saved = 0.0

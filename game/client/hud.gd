@@ -22,6 +22,7 @@ var _panel: PanelContainer
 var _body: VBoxContainer
 var _prompt: Button
 var _menu: Control
+var _full: CheckButton
 
 func setup(g: Node3D) -> void:
 	game = g
@@ -267,6 +268,8 @@ func toggle_menu() -> void:
 		_panel.visible = false
 	else:
 		_menu.visible = not _menu.visible
+		if _full:
+			_full.set_pressed_no_signal(game.is_fullscreen())
 
 func _make_menu() -> void:
 	_menu = ColorRect.new() # dims the game and keeps clicks from reaching it
@@ -296,8 +299,19 @@ func _make_menu() -> void:
 	pick.select(game.guide.look)
 	pick.item_selected.connect(func(i: int) -> void:
 		game.guide.look = i
-		game.save_settings())
+		game.save_setting("aim_path", i))
 	line.add_child(pick)
+	if not OS.has_feature("mobile"): # phones are always full screen
+		line = HBoxContainer.new()
+		rows.add_child(line)
+		_label(line, "Fullscreen", 21, PAPER, true)
+		_full = CheckButton.new()
+		_full.focus_mode = Control.FOCUS_NONE
+		_full.add_theme_color_override("button_checked_color", GOLD)
+		_full.toggled.connect(func(on: bool) -> void:
+			game.set_fullscreen(on)
+			game.save_setting("fullscreen", on))
+		line.add_child(_full)
 	_button(rows, "Resume  [Esc]", true, toggle_menu, false)
 	_button(rows, "Save and quit", true, func() -> void: game.quit_game(), false)
 

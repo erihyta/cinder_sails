@@ -44,6 +44,10 @@ func click(hold: float) -> void:
 		Input.parse_input_event(e)
 		await wait(hold if down else 0.1)
 
+func click_ui(c: Control) -> void:
+	root.warp_mouse(c.get_global_rect().get_center()); await wait(0.1)
+	await click(0.1)
+
 func want(n: String) -> bool:
 	return only.is_empty() or only.has(n)
 
@@ -233,6 +237,15 @@ func run() -> void:
 		list.id_pressed.emit(2); list.hide(); pick.select(2); pick.item_selected.emit(2)
 		await wait(0.2)
 		var paused := p.pos == stood
+		var flip: CheckButton = g.hud._full
+		var was: bool = g.is_fullscreen()
+		var agrees := flip.button_pressed == was
+		for i in 2: # there and back, by real clicks
+			await click_ui(flip); await wait(0.8)
+			agrees = agrees and g.is_fullscreen() == (was if i == 1 else not was) and flip.button_pressed == g.is_fullscreen()
+			print("window: fullscreen %s, size %s at %s" % [g.is_fullscreen(), g.get_window().size, g.get_window().position])
+			await snap("menu_full%d" % int(g.is_fullscreen()))
+		print("input: fullscreen switch works ", agrees)
 		await press(KEY_ESCAPE, true); await press(KEY_ESCAPE, false)
 		await wait(0.3)
 		print("input: Esc opens the menu %s, world waits %s, dropdown sets the look %s, Esc closes and sails on %s" % [opened, paused, g.guide.look == 2, not g.hud.menu_open() and p.pos != stood])
