@@ -14,6 +14,7 @@ var _flames: Array[Node3D] = []
 var _light: OmniLight3D
 var _bits: MultiMeshInstance3D ## fog puffs or floating planks
 var _spots: Array[Vector3] = [] ## of the planks: x, z, turn
+var _next_soot := 0.0
 var _age := 0.0
 var _at := Vector2.ZERO
 var _radius := 1.0
@@ -109,7 +110,18 @@ func update(z: Dictionary, alpha: float, delta: float, ocean: Ocean, eye: Vector
 	_sheet.set_instance_shader_parameter("heat", heat)
 	match kind:
 		"fire":
-			_light.light_energy = heat * (2.0 + sin(_age * 17.0) * 0.3 + sin(_age * 7.3) * 0.3)
+			if _at.distance_squared_to(eye) < 240.0 * 240.0:
+				if _age >= _next_soot and heat > 0.2:
+					_next_soot = _age + (0.23 if low else 0.105)
+					var side := Vector2.from_angle(_age * 21.0) * _radius * 0.65
+					Fx.soot(position + Vector3(side.x, 1.0, side.y), _radius * heat * 0.83)
+				var count := 12 if low else 30
+				for j in count:
+					var offset := Vector2.from_angle(j * 2.4) * sqrt(float(j) / count) * _radius * 0.83
+					var p := _at + offset
+					var size := _radius * (0.48 + 0.11 * sin(_age * 6.5 + j))
+					Fx.salvo.flame(Vector3(p.x, ocean.height(p), p.y), size * heat, j * 1.71)
+			_light.light_energy = heat * (4.0 + sin(_age * 17.0) * 0.3 + sin(_age * 7.3) * 0.3)
 			for f in _flames:
 				f.position.y = ocean.height(_at + Vector2(f.position.x, f.position.z))
 		"repair":

@@ -20,21 +20,26 @@ func build(map: WorldMap, low: bool) -> void:
 	_ridge.frequency = 0.068
 	_ridge.fractal_octaves = 3
 	var plants := {}
-	for k: String in ["tree", "pine", "palm", "bush", "grass", "rock", "crag"]:
+	for k: String in ["tree", "aspen", "pine", "palm", "bush", "grass", "rock", "crag"]:
 		plants[k] = [] as Array[Transform3D]
 	for isl in map.islands:
 		var shade: Array[Vector2] = []
 		_scatter(map, isl, woods, plants, shade)
 		_island(map, isl, shade)
 	ShipBuilder.sway = 0.10
-	var meshes := { tree = _tree_mesh(), pine = _pine_mesh(), palm = _palm_mesh(), bush = _bush_mesh() }
+	var meshes := {
+		tree = preload("res://client/trees/oak.obj"),
+		aspen = preload("res://client/trees/aspen.obj"),
+		pine = preload("res://client/trees/pine.obj"),
+		palm = _palm_mesh(), bush = _bush_mesh()
+	}
 	ShipBuilder.sway = 0.45
 	meshes.grass = _grass_mesh()
 	ShipBuilder.sway = 0.0
 	meshes.rock = _rock_mesh()
 	meshes.crag = _crag_mesh()
 	for k: String in plants:
-		_multimesh(meshes[k], plants[k], k != "grass", 150.0 if k in ["grass", "bush"] else 0.0)
+		_multimesh(meshes[k], plants[k], k != "grass", 150.0 if k in ["grass", "bush"] else 0.0, Look.foliage.get(k, Look.solid))
 	for port in map.ports:
 		_town(map, port)
 
@@ -198,12 +203,15 @@ func _scatter(map: WorldMap, isl: Dictionary, woods: FastNoiseLite, plants: Dict
 			elif roll < 0.4: plants.grass.append(xf)
 		elif roll < 0.55 * clampf(wood * 2.0, 0.0, 1.0):
 			shade.append(p)
-			(plants.pine if h > 13.0 + woods.get_noise_2d(p.y, p.x) * 8.0 else plants.tree).append(xf)
+			var climate := woods.get_noise_2d(p.y, p.x)
+			if h > 7.7 + climate * 8.0: plants.pine.append(xf)
+			elif climate > 0.22 or roll < 0.067: plants.aspen.append(xf)
+			else: plants.tree.append(xf)
 		elif roll > 0.94: plants.rock.append(xf)
 		elif roll > 0.82: plants.bush.append(xf)
 		elif roll > 0.46: plants.grass.append(xf)
 
-func _multimesh(mesh: Mesh, list: Array, shadow: bool, max_distance: float) -> void:
+func _multimesh(mesh: Mesh, list: Array, shadow: bool, max_distance: float, material: Material) -> void:
 	# One batch per block of map, so off-screen islands are culled.
 	var blocks := {}
 	for xf: Transform3D in list:
@@ -224,7 +232,7 @@ func _multimesh(mesh: Mesh, list: Array, shadow: bool, max_distance: float) -> v
 		var n := MultiMeshInstance3D.new()
 		n.multimesh = mm
 		n.position = centre
-		n.material_override = Look.solid
+		n.material_override = material
 		n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if max_distance > 0.0:
 			n.visibility_range_end = max_distance + 90.0
@@ -250,26 +258,6 @@ func _blob(st: SurfaceTool, c: Vector3, r: Vector3, col: Color, sides := 7, lump
 		var shade := col.lightened(0.16 - j * 0.03) if j < rows / 2 else col.darkened(0.10 + 0.08 * (j - rows / 2))
 		for i in sides:
 			ShipBuilder._quad(st, at.call(i, j), at.call(i + 1, j), at.call(i + 1, j + 1), at.call(i, j + 1), shade, false)
-
-func _tree_mesh() -> ArrayMesh:
-	var st := _begin()
-	var bark := Color(0.36, 0.25, 0.16)
-	ShipBuilder._cylinder(st, Vector3.ZERO, Vector3(0.1, 2.3, 0), 0.34, 0.2, bark, 5)
-	ShipBuilder._cylinder(st, Vector3(0.05, 1.5, 0), Vector3(1.0, 2.8, 0.5), 0.14, 0.08, bark, 4)
-	_blob(st, Vector3(0, 4.0, 0), Vector3(2.1, 1.88, 2.1), Color("367351"), 8, 0.10)
-	_blob(st, Vector3(1.15, 3.2, 0.6), Vector3(1.25, 1.0, 1.25), Color("679846"), 7, 0.10)
-	_blob(st, Vector3(-0.9, 3.1, -0.7), Vector3(1.30, 1.0, 1.25), Color("216051"), 7, 0.10)
-	_blob(st, Vector3(-0.42, 5.15, 0.32), Vector3(1.42, 0.98, 1.35), Color("73a044"), 7, 0.19)
-	_blob(st, Vector3(-1.22, 4.05, 1.1), Vector3(1.18, 0.92, 1.06), Color("458d4b"), 6, 0.16)
-	return _commit(st)
-
-func _pine_mesh() -> ArrayMesh:
-	var st := _begin()
-	ShipBuilder._cylinder(st, Vector3.ZERO, Vector3(0, 1.6, 0), 0.26, 0.2, Color(0.32, 0.22, 0.15), 5)
-	for k in 4:
-		var y := 1.0 + k * 1.15
-		ShipBuilder._cylinder(st, Vector3(0, y, 0), Vector3(0, y + 1.75, 0), 1.65 - k * 0.36, 0.05, Color(0.13, 0.33, 0.20).lightened(k * 0.05), 8)
-	return _commit(st)
 
 func _palm_mesh() -> ArrayMesh:
 	var st := _begin()

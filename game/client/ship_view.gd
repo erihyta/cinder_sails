@@ -19,6 +19,8 @@ var flat_pos := Vector2.ZERO
 var _tilt: Node3D
 var _fire: Node3D
 var _smoke: Node3D
+var _next_soot := 0.0
+var _glow: OmniLight3D
 var _burning: Node3D
 var _mending: Node3D
 var _foam: MeshInstance3D
@@ -155,10 +157,10 @@ func update(alpha: float, delta: float, wind_to: float, night: float, detail: bo
 	if _lamp != null:
 		_lamp.light_energy = night * 2.2
 		_lamp.visible = night > 0.05
-	_damage_fx(B)
+	_damage_fx(B, detail)
 	_update_wake(fwd, right, L, B)
 
-func _damage_fx(B: float) -> void:
+func _damage_fx(B: float, detail: bool) -> void:
 	var ratio: float = state.hp / float(state.def.hp)
 	var deck := ShipBuilder.deck_height(state.def)
 	if ratio < 0.55 and _smoke == null:
@@ -171,6 +173,26 @@ func _damage_fx(B: float) -> void:
 	elif not alight and _burning != null:
 		_burning.queue_free()
 		_burning = null
+	var intensity := maxf(float(alight), clampf(1.0 - ratio / 0.32, 0.0, 1.0))
+	var burning := visible and detail and intensity > 0.0 and state.dead_time < 2.4
+	if burning:
+		if _glow == null:
+			_glow = OmniLight3D.new()
+			_glow.light_color = Color("ff812e")
+			_tilt.add_child(_glow)
+		var flicker := sin(ocean.time * 16.7 + state.id)
+		_glow.position = Vector3(B * 0.35, deck + 1.6, 0)
+		_glow.omni_range = B * 3.5
+		_glow.light_energy = intensity * (6.5 + 1.1 * flicker)
+		if ocean.time >= _next_soot:
+			_next_soot = ocean.time + 0.16
+			var origin := Vector3(flicker * B * 0.74, deck + 1.5, sin(ocean.time * 27.0) * B * 0.32)
+			Fx.soot(_tilt.global_transform * origin, B * (0.92 + intensity * 0.62))
+		for j in 7:
+			var pos := Vector3((j - 2.0) * B * 0.28, deck, sin(j * 2.4) * B * 0.33)
+			var size := B * (1.18 + 0.30 * cos(j * 1.74 + ocean.time * 7.0))
+			Fx.salvo.flame(_tilt.global_transform * pos, size * sqrt(intensity), j * 0.74 + state.id)
+	if _glow != null: _glow.visible = burning
 	var mending := state.mending and state.alive
 	if mending and _mending == null:
 		_mending = Fx.attach(_tilt, "mend_loop", Vector3(0, deck, 0), 0.4 + B * 0.08)

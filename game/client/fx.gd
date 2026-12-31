@@ -22,6 +22,8 @@ const SCENES := {
 const LINGER := { "muzzle": 0.68, "splash": 1.1, "hit": 0.78 }
 const MAX_LIVE := 120
 
+const Salvo := preload("res://client/salvo.gd")
+static var salvo: Salvo
 static var _clouds: MultiMesh
 static var _bursts: Array[Dictionary] = []
 static var _lights: Array[OmniLight3D] = []
@@ -41,6 +43,7 @@ static func _scene(name: String) -> PackedScene:
 ## Instance everything once off-screen so the first broadside does not hitch.
 static func warm_up(under: Node3D, low: bool) -> void:
 	parent = under
+	salvo = Salvo.new(parent, low)
 	_pool.clear()
 	_live = 0
 	for n: String in SCENES:
@@ -75,13 +78,16 @@ static func play(name: String, pos: Vector3, size := 1.0, yaw := 0.0) -> void:
 			_burst(name, pos, size, yaw)
 		"flash":
 			_flare(pos, size)
+	if name in ["hit", "blast", "muzzle"]:
+		salvo.burst(pos, size, yaw, name == "blast", name == "muzzle")
+		if name == "hit": _flare(pos + Vector3.UP, size * 1.2)
 	_pack(name, pos, size, yaw)
 
 static func _flare(pos: Vector3, size: float) -> void:
 	var light := _lights[_light_index]
 	_light_index = (_light_index + 1) % _lights.size()
 	light.position = pos
-	light.light_energy = 4.5 * size
+	light.light_energy = 7.6 * size
 	light.omni_range = 7.0 + size * 2.5
 	light.visible = true
 
@@ -96,14 +102,21 @@ static func _burst(name: String, pos: Vector3, size: float, yaw: float) -> void:
 		var dir := Vector3.RIGHT.rotated(Vector3.UP, yaw + randf_range(-0.32, 0.32) if gun else i * 2.4)
 		var travel := dir * size * randf_range(0.45, 2.1)
 		var life := randf_range(1.7, 2.9) if gun or blast else randf_range(0.68, 1.24)
-		var heat := 0.0 if water else (1.0 if gun or blast else 0.39)
+		var heat := 0.0 if water else (0.82 if gun else 1.12)
 		_bursts.append({pos = pos, travel = travel, life = life, age = 0.0, seed = randf(),
-			scale = size * randf_range(1.7, 2.6), water = water, heat = heat})
+			scale = size * randf_range(1.7, 2.6), kind = int(water), heat = heat, decay = 7.5 if gun else 4.1})
+
+# Release smoke in world space so a sailing ship leaves the fire plume behind.
+static func soot(pos: Vector3, size: float) -> void:
+	if _bursts.size() >= _clouds.instance_count / 2: return
+	_bursts.append({pos = pos, travel = Vector3.UP * 1.1, life = randf_range(1.8, 2.7),
+		age = 0.0, seed = randf(), scale = size, kind = -1, heat = 0.55, decay = 3.0})
 
 static func advance(delta: float, wind: Vector2) -> void:
+	salvo.advance(delta)
 	for light in _lights:
 		if light.visible:
-			light.light_energy *= exp(-delta * 18.0)
+			light.light_energy *= exp(-delta * 12.0)
 			light.visible = light.light_energy > 0.03
 	var drift := Vector3(wind.x, 0.0, wind.y) * delta * 2.7
 	var n := 0
@@ -115,13 +128,16 @@ static func advance(delta: float, wind: Vector2) -> void:
 		var extent: float = b.scale * (0.45 + sqrt(t) * 1.33)
 		var pos: Vector3 = b.pos + b.travel * (1.0 - exp(-t * 10.0))
 		var shape := Vector3.ONE * extent
-		if b.water:
-			pos.y += b.scale * 3.8 * t * (1.0 - t)
-			shape *= Vector3(0.55, 1.62, 1.0)
+		if b.kind == 1:
+			pos.y += b.scale * 2.95 * t * (1.0 - t)
+			shape *= Vector3(0.65, 1.22, 1.0)
+		elif b.kind == -1:
+			pos.y += b.age * (3.2 + b.seed)
+			shape *= Vector3(1.0, 1.32, 1.0)
 		else:
 			pos.y += b.age * (0.7 + b.seed)
 		_clouds.set_instance_transform(n, Transform3D(Basis.IDENTITY.scaled(shape), pos))
-		_clouds.set_instance_custom_data(n, Color(t, b.seed, b.heat * exp(-b.age * 10.0), float(b.water)))
+		_clouds.set_instance_custom_data(n, Color(t, b.seed, b.heat * exp(-b.age * b.decay), float(b.kind)))
 		_bursts[n] = b
 		n += 1
 	_bursts.resize(n)
@@ -142,6 +158,8 @@ static func _pack(name: String, pos: Vector3, size: float, yaw: float) -> void:
 				powder.spread = 37.0
 				powder.color = Color(1.0, 0.92, 0.79, 0.54)
 				p.process_material = powder
+			elif name == "blast" and p.name in ["Wave", "Rocks", "Fireball", "Smoke"]:
+				p.visible = false # the smoke bank and timber replace the solid cartoon shapes
 			elif name == "hit" and p.name in ["Dust", "Wave"]:
 				p.visible = false # keep flying fragments, replace the circular ground impact
 			p.lifetime *= float(LINGER.get(name, 1.0))
@@ -191,6 +209,12 @@ static func attach(to: Node3D, name: String, pos: Vector3, size: float) -> Node3
 	if scene == null:
 		return null
 	var node: Node3D = scene.instantiate()
+	if name == "fire_loop":
+		# Keep the pack's rising cinders and smoke over our softer animated fire.
+		for p: GPUParticles3D in node.find_children("*", "GPUParticles3D", true, false):
+			if p.name not in ["Sparks", "Smoke", "Licks"]: p.visible = false
+		for lamp: OmniLight3D in node.find_children("*", "OmniLight3D", true, false):
+			lamp.visible = false
 	node.position = pos
 	# Trails must stay in world space behind a moving ship, so size the particles
 	# themselves instead of scaling the node.

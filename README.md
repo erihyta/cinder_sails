@@ -5,7 +5,7 @@ Top-down sailing, trading and broadside prototype in the spirit of Windward Hori
 | | |
 |---|---|
 | ![Town](docs/screenshots/harbour_town.jpg) | ![Sailing](docs/screenshots/sailing.jpg) |
-| ![Afternoon](docs/screenshots/headland.jpg) | ![Broadside](docs/screenshots/guns.jpg) |
+| ![Afternoon](docs/screenshots/headland.jpg) | ![Crossfire at dusk](docs/screenshots/guns.jpg) |
 | ![Harbour by night](docs/screenshots/beacon.jpg) | ![Storm](docs/screenshots/storm.jpg) |
 
 Open `game/project.godot` in Godot 4.8 and press F5.
@@ -43,14 +43,15 @@ Touch buttons appear on touchscreens; start with `-- touch` to see them on a PC,
 ## The effects pack
 
 EffectBlocks is paid and may not be redistributed, so it is git-ignored. On a fresh checkout copy the pack's
-`effectblocks` folder to `game/polyblocks/effectblocks`. Gun smoke, water plumes and flash lighting work without it.
-The pack adds the initial bursts, debris, fire, smoke columns and skill effects.
+`effectblocks` folder to `game/polyblocks/effectblocks`. The game renders smoke, spray, shot trails,
+flames, sparks, timber and lighting on its own. The pack adds impact bursts, cinders, smoke columns and skill effects.
 
 ## Visual tuning
 
 - `game/client/terrain.gd` builds the shoreline, layered rock shelves, trees, towns and quay. The coastline uses the simulation heightfield. The extra relief starts above the beach.
+- `game/tools/bake_trees.mjs` generates the oak, aspen and pine meshes. The first lines list the commands to rebuild them from the repository root. Godot loads the baked assets directly, so playing requires no Node.js installation. Edit `game/client/shaders/foliage.gdshader` for wind and canopy lighting.
 - `game/client/ship_builder.gd` uses the existing class, rig and hull paint for sail borders and fittings. A custom look can override `sails.bands` (0–4) and `sails.border` (Color) without changing the hull or gun markers.
-- `game/client/fx.gd` combines the pack with wind-driven smoke and water plumes. Low detail caps these at 96 quads and two flash lights and skips the gulls and rotating spotlights.
+- `game/client/fx.gd` combines the pack with wind-driven smoke and water plumes. `game/client/salvo.gd` batches shot trails, sparks, timber and flames. Low detail reduces the batch limits and caps muzzle and impact flashes at two lights.
 
 ## Checks
 
@@ -60,8 +61,13 @@ The pack adds the initial bursts, debris, fire, smoke columns and skill effects.
 
 For shorter visual checks, append `only=arrival,broadside,coast` to the last command. It captures the starting view, a volley, and Copperhook in morning light, afternoon haze and darkness. Append `low` to check the cheaper effects.
 
+To capture a four-ship fight with two broadsides, a mortar and burning oil, run the following command with an existing output folder. Fixed frame timing keeps the camera and impacts consistent across machines.
+
+    godot --fixed-fps 60 --path game --script res://tests/shots.gd -- nosave only=crossfire out=<existing folder>
+
 ## Third-party
 
+- Trees generated with [EZ-Tree](https://github.com/dgreenheck/ez-tree) 1.1.0. Leaf textures by Daniel Greenheck ([MIT licence](game/client/trees/LICENSE.txt)).
 - `experiments/ocean_bench` is derived from [GodotOceanWaves](https://github.com/2Retr0/GodotOceanWaves) (MIT, licence file included). To run it, copy `assets/skybox.png` and `assets/water/clipmap_high.obj` from there.
 - Rajdhani font by Indian Type Foundry (SIL Open Font License, included).
 - EffectBlocks by [Bukkbeek](https://bukkbeek.itch.io) is used but not included.

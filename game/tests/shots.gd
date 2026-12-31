@@ -492,6 +492,41 @@ func run() -> void:
 		sky(5.5, 0.0); await wait(1.5)
 		Wonders._add(g.sim, "fog", p.pos + Vector2(20, 60), Wonders.BANK_RADIUS, 40.0, 0.0)
 		await wait(7.0); await snap("dawn_fog")
+	if only.has("crossfire"):
+		# Side-on view of the two batteries and a mortar. Let the sim resolve every hit.
+		g.hud.hide()
+		g.guide.hide()
+		refit("valiant")
+		sky(18.25, 0.0)
+		place(Vector2(-38, 24), 0.03)
+		p.in_sail = 3
+		p.speed = 7.0
+		p.in_guns_free = false
+		g.rig.set_view(1.32, 52, 131)
+		var brig := foe("resolve", Vector2(1, -39), 0.14)
+		var frigate := foe("bulwark", Vector2(-10, 42), -0.07)
+		var siege := foe("anvil", Vector2(29, 28), -0.14, ShipState.Faction.PLAYER)
+		for ship in [brig, frigate, siege]:
+			ship.in_sail = 2
+			ship.speed = 7.0
+		await wait(2.2)
+		siege.in_aim = brig.pos + brig.vel * 1.68
+		g.sim._fire_mortar(siege)
+		brig.burn = 4.2
+		await wait(0.39)
+		g._marker.hide()
+		for ship in [brig, frigate, p]: ship.in_guns_free = true
+		for i in 13:
+			await wait(0.129)
+			await snap("volley%d" % i)
+		g.sim._light({pos = frigate.pos, owner = p.id, barrel = SimWorld.Barrel.FIRE, radius = 12.0, dmg = 1.0, dir = Vector2.RIGHT})
+		await wait(0.85)
+		await snap("deck_fire")
+		for ship in [brig, frigate, siege]: ship.alive = false
+		g.sim.zones.clear()
+		g.hud.show()
+		g.guide.show()
+		sky(9.5, 0.0)
 	if only.has("broadside"):
 		g.hud.hide()
 		refit("valiant")

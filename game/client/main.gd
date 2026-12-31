@@ -126,11 +126,11 @@ func _process(delta: float) -> void:
 	guide.update(sim, player, views, rig.distance, cursor, showing_range, aiming_mortar, aiming_barrel)
 	air.fit_shadows(rig.sea_depths())
 	air.update(delta, sim, rig, ocean.focus())
-	Fx.advance(delta, Vector2.from_angle(sim.wind_to) * sim.wind_strength)
 	land.update(air.night, player.pos, ocean.time, sim.storm)
 	_draw_rings(delta)
-	_draw_swarms(alpha)
+	_draw_swarms(alpha, delta)
 	_draw_zones(alpha, delta)
+	Fx.advance(delta, Vector2.from_angle(sim.wind_to) * sim.wind_strength)
 	if not player.alive and player.dead_time > 5.0:
 		var had := Upgrades.total(player.upgrades)
 		sim.respawn(player)
@@ -364,7 +364,7 @@ func _drain_events() -> void:
 			"dust":
 				if near: Fx.play("dust", Vector3(e.pos.x, maxf(0.0, sim.map.height_at(e.pos)), e.pos.y), 1.6)
 			"hit":
-				if near: Fx.play("hit", _on_sea(e.pos, maxf(1.0, e.height)), 1.8)
+				if near: Fx.play("hit", _on_sea(e.pos, maxf(1.0, e.height)), 1.8, PI - (e.dir as Vector2).angle())
 				if e.ship == player.id: rig.shake(0.22)
 				if e.by == player.id: hud.hit_confirm()
 			"blast":
@@ -421,7 +421,7 @@ func _drain_events() -> void:
 			"sink":
 				if near:
 					Fx.play("sink", _on_sea(e.pos, 2.0), 3.0)
-					Fx.play("blast", _on_sea(e.pos, 2.0), 2.0)
+					Fx.play("blast", _on_sea(e.pos, 2.0), 3.6)
 					_ring(e.pos, 22.0, 5.0)
 				if e.ship == player.id: hud.toast("Your ship is lost!")
 				elif e.by == player.id: hud.toast("%s sunk   +%d XP" % [sim.ships[e.ship].def.name, e.xp] if e.xp > 0 else "You sank a friend: %s" % sim.ships[e.ship].def.name)
@@ -430,7 +430,7 @@ func _drain_events() -> void:
 func _on_sea(p: Vector2, up := 0.0) -> Vector3:
 	return Vector3(p.x, ocean.height(p) + up, p.y)
 
-func _draw_swarms(alpha: float) -> void:
+func _draw_swarms(alpha: float, delta: float) -> void:
 	var mm := _balls.multimesh
 	var n := 0
 	var kegs := 0
@@ -445,11 +445,13 @@ func _draw_swarms(alpha: float) -> void:
 				_barrels.multimesh.set_instance_transform(kegs, Transform3D(tumble.scaled(Vector3.ONE * 1.5), Vector3(p.x, lerpf(b.prev_h, b.h, alpha), p.y)))
 				kegs += 1
 			continue
+		Fx.salvo.follow(b, p)
 		mm.set_instance_transform(n, Transform3D(Basis().scaled(Vector3.ONE * (2.4 if b.radius > 0.0 else 1.0)), Vector3(p.x, lerpf(b.prev_h, b.h, alpha), p.y)))
 		n += 1
 		if n == mm.instance_count:
 			break
 	mm.visible_instance_count = n
+	Fx.salvo.draw_paths(delta)
 	_barrels.multimesh.visible_instance_count = kegs
 	mm = _crates.multimesh
 	mm.visible_instance_count = mini(sim.crates.size(), mm.instance_count)
