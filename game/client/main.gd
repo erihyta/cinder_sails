@@ -19,6 +19,8 @@ var fire_auto := false
 var ability := false
 var cursor := Vector2.INF ## the mouse on the sea; INF on touchscreens
 var aiming_mortar := false
+var aiming_guns := false
+var _aim_spent := false ## already fired during this hold, so letting go should not
 var _ability_held := false
 var _taps := {} ## presses the sim has not seen yet; a frame can be shorter than a tick
 var persist := true
@@ -37,7 +39,7 @@ var _saved := 0.0
 func _enter_tree() -> void:
 	_bind("sail_up", [KEY_W]); _bind("sail_down", [KEY_S])
 	_bind("left", [KEY_A]); _bind("right", [KEY_D])
-	_bind("fire_port", [KEY_Q]); _bind("fire_starboard", [KEY_E]); _bind("fire", [KEY_SPACE])
+	_bind("aim", [KEY_E]); _bind("fire", [KEY_SPACE])
 	_bind("ability", [KEY_SHIFT]); _bind("ammo", [KEY_R]); _bind("port", [KEY_F])
 	_bind("cam_left", [KEY_LEFT, KEY_Z]); _bind("cam_right", [KEY_RIGHT, KEY_C])
 
@@ -64,7 +66,7 @@ func _ready() -> void:
 	land.build(sim.map, low)
 	add_child(rig)
 	Fx.warm_up(self)
-	_balls = _swarm(_ball_mesh(), 256)
+	_balls = _swarm(_ball_mesh(), 4096)
 	_crates = _swarm(_crate_mesh(), 96)
 	_ripples = _swarm(_ripple_mesh(), 64, true)
 	_target_marker()
@@ -76,7 +78,7 @@ func _ready() -> void:
 	_drain_events()
 	hud.setup(self)
 	hud.toast("W / S set sail   ·   A / D steer")
-	hud.toast("Space fires for you   ·   Left click fires where you point")
+	hud.toast("Space fires for you   ·   Hold E to aim, let go to fire")
 
 # --- Per frame --------------------------------------------------------------
 
@@ -96,7 +98,7 @@ func _process(delta: float) -> void:
 	rig.follow(pv.position, player.vel, delta)
 	ocean.sea_state = lerpf(0.75, 1.10, clampf(sim.wind_strength - 0.5, 0.0, 1.0)) + sim.storm * 0.55
 	ocean.advance(delta, rig.position)
-	guide.update(sim, player, views, rig.distance, cursor, aiming_mortar)
+	guide.update(sim, player, views, rig.distance, cursor, aiming_guns, aiming_mortar)
 	air.fit_shadows(rig.sea_depths())
 	air.update(delta, sim, rig, ocean.focus())
 	land.update(air.night, player.pos)
@@ -119,6 +121,8 @@ func _read_input() -> void:
 	player.in_ability = false
 	player.in_aim = Vector2.INF
 	aiming_mortar = false
+	var was_aiming := aiming_guns
+	aiming_guns = false
 	if busy:
 		_ability_held = false
 		_taps.clear()
@@ -128,18 +132,26 @@ func _read_input() -> void:
 	if Input.is_action_just_pressed("ammo"): toggle_ammo()
 	cursor = Vector2.INF if touch else rig.sea_point(get_viewport().get_mouse_position())
 
-	# Auto-aim: Q and E fire a side, Space whichever side has a target.
-	if Input.is_action_just_pressed("fire_port"): _taps.port = true
-	if Input.is_action_just_pressed("fire_starboard"): _taps.starboard = true
+	# Auto-aim: Space fires whichever side has a target.
 	if Input.is_action_pressed("fire") or fire_auto:
 		_auto_fire()
-	if Input.is_action_pressed("fire_port") or fire_port or _taps.has("port"): player.in_fire_port = true
-	if Input.is_action_pressed("fire_starboard") or fire_starboard or _taps.has("starboard"): player.in_fire_starboard = true
-	# Aimed fire: the left button shoots at the cursor.
-	if not touch and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and get_viewport().gui_get_hovered_control() == null:
-		player.in_aim = cursor
-		player.in_fire_starboard = player.starboard().dot(cursor - player.pos) > 0.0
-		player.in_fire_port = not player.in_fire_starboard
+	if fire_port or _taps.has("port"): player.in_fire_port = true
+	if fire_starboard or _taps.has("starboard"): player.in_fire_starboard = true
+	# Aimed fire at the cursor, by the side that faces it: hold E to see the paths and
+	# let go to fire, or shoot straight away with the left button. Blind spots hold fire.
+	if not touch:
+		aiming_guns = Input.is_action_pressed("aim") and player.alive
+		if aiming_guns and not was_aiming: _aim_spent = false
+		var click := Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and get_viewport().gui_get_hovered_control() == null
+		if click: _aim_spent = true
+		if was_aiming and not aiming_guns and not _aim_spent: _taps.aimed = cursor
+		if click or _taps.has("aimed"):
+			var at: Vector2 = cursor if click else _taps.aimed
+			var side := sim.side_towards(player, at)
+			if sim.bears(player, side, at):
+				player.in_aim = at
+				player.in_fire_starboard = side > 0.0
+				player.in_fire_port = side < 0.0
 
 	# The mortar shows its mark while held and fires on release; the rest act at once.
 	var held := Input.is_action_pressed("ability") or ability
@@ -161,7 +173,7 @@ func _auto_fire() -> void:
 	player.in_fire_port = sim.auto_target(player, -1.0) != null
 	player.in_fire_starboard = sim.auto_target(player, 1.0) != null
 	if not player.in_fire_port and not player.in_fire_starboard and Input.is_action_just_pressed("fire"):
-		_taps["starboard" if cursor == Vector2.INF or player.starboard().dot(cursor - player.pos) > 0.0 else "port"] = true
+		_taps["starboard" if cursor == Vector2.INF or sim.side_towards(player, cursor) > 0.0 else "port"] = true
 
 func change_sail(by: int) -> void:
 	player.in_sail = clampi(player.in_sail + by, 0, 3)
@@ -246,11 +258,16 @@ func _on_sea(p: Vector2, up := 0.0) -> Vector3:
 
 func _draw_swarms(alpha: float) -> void:
 	var mm := _balls.multimesh
-	mm.visible_instance_count = mini(sim.shots.size(), mm.instance_count)
-	for i in mm.visible_instance_count:
-		var b := sim.shots[i]
+	var n := 0
+	for b in sim.shots:
 		var p: Vector2 = (b.prev as Vector2).lerp(b.pos, alpha)
-		mm.set_instance_transform(i, Transform3D(Basis().scaled(Vector3.ONE * (2.4 if b.radius > 0.0 else 1.0)), Vector3(p.x, lerpf(b.prev_h, b.h, alpha), p.y)))
+		if p.distance_squared_to(player.pos) > 400.0 * 400.0: # too far to see a ball
+			continue
+		mm.set_instance_transform(n, Transform3D(Basis().scaled(Vector3.ONE * (2.4 if b.radius > 0.0 else 1.0)), Vector3(p.x, lerpf(b.prev_h, b.h, alpha), p.y)))
+		n += 1
+		if n == mm.instance_count:
+			break
+	mm.visible_instance_count = n
 	mm = _crates.multimesh
 	mm.visible_instance_count = mini(sim.crates.size(), mm.instance_count)
 	for i in mm.visible_instance_count:

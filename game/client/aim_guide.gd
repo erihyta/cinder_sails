@@ -1,11 +1,14 @@
 class_name AimGuide
 extends Node3D
 ## Marks on the water that show what the guns will do: an outline round the ship
-## each side would auto-aim at, the firing arcs, and the mortar's landing circle. Asks the sim, so it never disagrees with it.
+## each side would auto-aim at, the firing arcs, the
+## flight paths while aiming, and the mortar's landing circle. Asks the sim, so it never disagrees with it.
 
 const GOLD := Color(1.0, 0.80, 0.36)
 const PALE := Color(0.92, 0.97, 1.0)
 const FIRE := Color(1.0, 0.42, 0.18)
+const BLIND := Color(1.0, 0.16, 0.10)
+const PATHS := 9 ## most paths drawn; bigger broadsides skip some guns
 const NEAR := 1.7 ## arcs appear once an enemy is within this many gun ranges
 
 var _flat := _material(0)
@@ -13,6 +16,9 @@ var _fan := _material(1)
 var _arcs: Array[MeshInstance3D] = []
 var _targets: Array[MeshInstance3D] = []
 var _mortar: MeshInstance3D
+var _paths: MultiMeshInstance3D
+var _ends: MultiMeshInstance3D
+var _ribbon := ShaderMaterial.new()
 
 func setup(ocean: Ocean, air: Atmosphere) -> void:
 	for m: ShaderMaterial in [_flat, _fan]:
@@ -31,10 +37,33 @@ func setup(ocean: Ocean, air: Atmosphere) -> void:
 		_arcs.append(_add(fan, _fan))
 		_targets.append(_add(plane, _flat))
 	_mortar = _add(plane, _flat)
+	var strip := PlaneMesh.new() # x 0..1 along the path, y -1..1 across
+	strip.orientation = PlaneMesh.FACE_Z
+	strip.size = Vector2(1, 2)
+	strip.center_offset = Vector3(0.5, 0, 0)
+	strip.subdivide_width = 31
+	_ribbon.shader = preload("res://client/shaders/path.gdshader")
+	_ribbon.set_shader_parameter("arc", SimWorld.BALL_ARC)
+	_ribbon.render_priority = 2
+	strip.material = _ribbon
+	_paths = _many(strip, true)
+	var dot := SphereMesh.new()
+	dot.radius = 1.0
+	dot.height = 2.0
+	dot.radial_segments = 10
+	dot.rings = 5
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.vertex_color_use_as_albedo = true
+	mat.no_depth_test = true
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.render_priority = 2
+	dot.material = mat
+	_ends = _many(dot, false)
 
 ## `cursor` is INF when there is no mouse.
-func update(sim: SimWorld, p: ShipState, views: Dictionary, zoom: float, cursor: Vector2, mortar: bool) -> void:
-	for n: MeshInstance3D in get_children():
+func update(sim: SimWorld, p: ShipState, views: Dictionary, zoom: float, cursor: Vector2, guns: bool, mortar: bool) -> void:
+	for n: GeometryInstance3D in get_children():
 		n.visible = false
 	if not p.alive:
 		return
@@ -46,15 +75,62 @@ func update(sim: SimWorld, p: ShipState, views: Dictionary, zoom: float, cursor:
 	for i in 2:
 		var side := -1.0 if i == 0 else 1.0
 		var loaded := (p.reload_port if i == 0 else p.reload_starboard) <= 0.0
-		if foe_near:
+		if foe_near or guns:
 			_show(_arcs[i], view.flat_pos, p.starboard() * side, Vector2(reach, SimWorld.TRAVERSE), Color(GOLD if loaded else PALE, 0.50 if loaded else 0.20), 0.06)
 		var t := sim.auto_target(p, side)
 		if t != null and views.has(t.id):
 			_show(_targets[i], (views[t.id] as ShipView).flat_pos, t.forward(), Vector2(float(t.def.length) * 0.42, float(t.def.beam) * 0.5 + 2.2), Color(GOLD if loaded else PALE, 1.0 if loaded else 0.45), 0.14)
+	if guns and not mortar and cursor != Vector2.INF:
+		_draw_paths(sim, p, view.flat_pos - p.pos, zoom, cursor)
 	if mortar:
 		var at := sim.mortar_landing(p, cursor)
 		if at != Vector2.INF:
 			_show(_mortar, at, Vector2.RIGHT, Vector2(0.0, p.def.mortar.radius), Color(FIRE, 0.95) if p.ability_cd <= 0.0 else Color(PALE, 0.45), 0.22)
+
+## One ribbon a gun, ending where the ball would. Gold: loaded. Pale: still reloading.
+## Orange: runs into an enemy. Red: the cursor is in a blind spot and nothing will fire.
+func _draw_paths(sim: SimWorld, p: ShipState, nudge: Vector2, zoom: float, cursor: Vector2) -> void:
+	var side := sim.side_towards(p, cursor)
+	var clear := sim.bears(p, side, cursor)
+	var loaded := (p.reload_starboard if side > 0.0 else p.reload_port) <= 0.0
+	var guns: int = p.def.guns
+	var n := mini(guns, PATHS)
+	_ribbon.set_shader_parameter("width", clampf(zoom * 0.0026, 0.10, 0.45))
+	_paths.visible = true
+	_ends.visible = clear
+	_paths.multimesh.visible_instance_count = n
+	_ends.multimesh.visible_instance_count = n
+	for i in n:
+		var gun := roundi(i * (guns - 1.0) / maxf(1.0, n - 1.0))
+		var shot := sim.predict(p, side, cursor, (gun + 0.5) / guns - 0.5)
+		var paint := BLIND
+		if clear:
+			paint = Color(PALE, 0.5) if not loaded else (FIRE if shot.ship != 0 else GOLD)
+		paint = paint.srgb_to_linear() # instance colours are not converted for us
+		var from: Vector2 = shot.from + nudge
+		_paths.multimesh.set_instance_transform(i, Transform3D(Basis(), Vector3(from.x, 0, from.y)))
+		_paths.multimesh.set_instance_custom_data(i, Color((shot.dir as Vector2).angle(), shot.dist, shot.h0, shot.end))
+		_paths.multimesh.set_instance_color(i, paint)
+		var t: float = shot.end
+		var at := from + (shot.dir as Vector2) * float(shot.dist) * t
+		var h: float = float(shot.h0) * (1.0 - t) + 4.0 * float(shot.dist) * SimWorld.BALL_ARC * t * (1.0 - t)
+		_ends.multimesh.set_instance_transform(i, Transform3D(Basis().scaled(Vector3.ONE * clampf(zoom * 0.005, 0.22, 0.8)), Vector3(at.x, h + 0.2, at.y)))
+		_ends.multimesh.set_instance_color(i, paint)
+
+func _many(mesh: Mesh, custom: bool) -> MultiMeshInstance3D:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.use_custom_data = custom
+	mm.mesh = mesh
+	mm.instance_count = PATHS
+	mm.custom_aabb = AABB(Vector3(-900, -50, -900), Vector3(1800, 200, 1800))
+	var n := MultiMeshInstance3D.new()
+	n.multimesh = mm
+	n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	n.visible = false
+	add_child(n)
+	return n
 
 func _show(n: MeshInstance3D, at: Vector2, dir: Vector2, size: Vector2, paint: Color, fill: float) -> void:
 	n.visible = true
