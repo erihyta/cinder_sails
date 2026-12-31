@@ -20,6 +20,6 @@ void fragment() {
 	float r = length(p);
 	float ring = 1.0 - smoothstep(0.62, 1.0, r);
 	float body = ring * mix(0.45, 1.0, smoothstep(-0.6, 0.9, p.x)) * (0.45 + 0.75 * strength);
-	ALBEDO = vec3(0.92, 0.98, 0.98) * tint;
-	ALPHA = smoothstep(1.0 - body * 0.85, 1.12 - body * 0.6, lace) * smoothstep(0.0, 0.2, ring) * 0.92;
+	ALBEDO = mix(vec3(0.28, 0.74, 0.75), vec3(0.92, 0.98, 0.98), smoothstep(0.19, 0.66, lace)) * tint;
+	ALPHA = smoothstep(0.87 - body * 0.76, 1.13 - body * 0.62, lace) * smoothstep(0.0, 0.2, ring) * 0.92;
 }

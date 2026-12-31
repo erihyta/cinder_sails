@@ -96,6 +96,22 @@ func run() -> void:
 	print("renderer: ", RenderingServer.get_current_rendering_method(), " on ", RenderingServer.get_video_adapter_name())
 	var p: ShipState = g.player
 	await wait(1.0)
+	if only.has("models"):
+		for row in ShipCatalog.all():
+			var ship := ShipState.new()
+			ship.setup(row.id)
+			var model := ShipBuilder.build(ship.def, ShipView.PAINT[ShipState.Faction.PLAYER])
+			var valid: bool = model.masts.size() == row.rig.length()
+			for guns: Array in model.muzzles:
+				valid = valid and guns.size() == row.guns
+			model.root.free()
+			if not valid:
+				push_error("Wrong mast or gun count on " + row.id)
+				quit(1)
+				return
+		print("Verified mast and gun counts on %d ships" % ShipCatalog.all().size())
+	if only.has("arrival"):
+		await snap("arrival")
 	if want("input"):
 		place(Vector2(-60, 20), 0.3)
 		var h0: float = p.heading
@@ -476,6 +492,46 @@ func run() -> void:
 		sky(5.5, 0.0); await wait(1.5)
 		Wonders._add(g.sim, "fog", p.pos + Vector2(20, 60), Wonders.BANK_RADIUS, 40.0, 0.0)
 		await wait(7.0); await snap("dawn_fog")
+	if only.has("broadside"):
+		g.hud.hide()
+		refit("valiant")
+		sky(16.2, 0.0)
+		place(Vector2(-48, 42), 0.1)
+		p.in_sail = 3
+		p.speed = 8.0
+		p.in_guns_free = false
+		g.rig.set_view(1.20, 34, 88)
+		var enemy := foe("resolve", Vector2(-3, -34), 0.12)
+		enemy.in_sail = 3
+		enemy.speed = 8.0
+		enemy.in_guns_free = false
+		await wait(2.4)
+		p.in_guns_free = true
+		enemy.in_guns_free = true
+		for i in 5:
+			await wait(0.17)
+			await snap("broadside%d" % i)
+		enemy.alive = false
+		g.hud.show()
+		sky(9.5, 0.0)
+	if only.has("coast"):
+		# Clean frames to compare lighting and terrain without changing the default shots.
+		g.hud.hide()
+		refit("resolve")
+		p.in_guns_free = false
+		p.in_sail = 3
+		var port: Dictionary = g.sim.map.ports[2]
+		port.growth = float(Towns.GROWTH[2])
+		for frame in [["coast", 10.0, 124.0], ["headland", 16.5, 184.0], ["beacon", 22.0, 115.0]]:
+			sky(frame[1], 0.0)
+			place(port.pos + Vector2(14, -20), 0.12)
+			p.speed = 9.0
+			g.rig.set_view(PI + 0.34, 35, frame[2])
+			await wait(3.4)
+			await snap(frame[0])
+		g.hud.show()
+		p.in_guns_free = true
+		sky(9.5, 0.0)
 	if want("big"):
 		refit("colossus"); place(Vector2(-60, 20), 0.3); p.in_sail = 3; p.speed = 7.0
 		foe("majesty", Vector2(20, 50), 0.3, ShipState.Faction.PLAYER).in_sail = 3

@@ -29,7 +29,9 @@ class Model:
 
 ## paint = {canvas, flag, device, index}; look = the captain's own parts and colours, see ShipParts.stock
 static func build(d: Dictionary, paint: Dictionary, look := {}) -> Model:
-	paint = paint.merged(look.get("sails", {}), true)
+	# Class-specific cloth borders share the same material across the fleet.
+	var bands: int = {"scout": 0, "warship": 1, "heavy": 2, "trader": 3, "siege": 4}.get(d.cls, 1)
+	paint = paint.merged({bands = bands, border = Color(look.get("paint", d.paint))}).merged(look.get("sails", {}), true)
 	var m := Model.new()
 	m.root = Node3D.new()
 	var set_: Dictionary = _meshes.get_or_add("%s %d %s %s" % [d.id, d.guns, d.get("built", ""), look], {})
@@ -66,6 +68,8 @@ static func _canvas(m: Model, mesh: ArrayMesh, paint: Dictionary) -> MeshInstanc
 	mi.set_instance_shader_parameter("canvas", paint.canvas)
 	mi.set_instance_shader_parameter("device", paint.device)
 	mi.set_instance_shader_parameter("device_index", float(paint.index))
+	mi.set_instance_shader_parameter("bands", float(paint.bands))
+	mi.set_instance_shader_parameter("border_color", paint.border)
 	m.sails.append(mi)
 	return mi
 
@@ -131,7 +135,7 @@ static func _bake(d: Dictionary, look: Dictionary, out: Dictionary) -> void:
 				var f := k / 8.0 * 0.92
 				_cylinder(st, a.lerp(top, f), b.lerp(top, f), 0.018, 0.018, ROPE, 3)
 			_cylinder(st, Vector3(x - L * 0.10, y + 0.4, side * _half_beam(clampf(0.4 + x / L, 0.0, 1.0), B) * 0.97), Vector3(x - h * 0.028, y + h * 0.98, 0), 0.02, 0.016, ROPE, 3)
-		out.sails.append(_square_sails(L, B, h, n, i == n / 2 or n == 1, wide) if kind == "s" else _fore_aft_sail(L / maxf(n, 1.6) * wide, h, kind == "l", i == n / 2))
+		out.sails.append(_square_sails(L, B, h, n, i == (n - 1) / 2, wide) if kind == "s" else _fore_aft_sail(L / maxf(n, 1.6) * wide, h, kind == "l", i == (n - 1) / 2))
 	y = deck_height(d)
 	out.jibs.append(_jib(L, y, out.mast_height, n, 1.0))
 	if n > 1:
@@ -248,6 +252,20 @@ static func _fittings(st: SurfaceTool, d: Dictionary, L: float, B: float) -> voi
 		_box(st, cat + Vector3(0, 0.18, side * 0.12), Vector3(0.07, 0.07, 0.32), WOOD_DARK)
 		_cylinder(st, cat + Vector3(0, 0.1, side * 0.2), cat + Vector3(0, -0.7 - L * 0.012, side * 0.16), 0.05, 0.05, IRON, 4)
 		_box(st, cat + Vector3(0, -0.7 - L * 0.012, side * 0.16), Vector3(0.28 + L * 0.006, 0.05, 0.05), IRON)
+	# Visible at anchor when the canvas is furled. Keep all fittings in the hull batch.
+	if d.cls == "trader":
+		for side: float in [-1.0, 1.0]:
+			for i in 3:
+				var cargo := Vector3((i - 1) * L * 0.055, deck + B * 0.09, side * B * 0.29)
+				_box(st, cargo, Vector3(L * 0.025, B * 0.09, B * 0.087), DECK.darkened(0.15 * i))
+				_box(st, cargo, Vector3(0.06, B * 0.095, B * 0.092), WOOD_DARK)
+	elif d.cls == "heavy":
+		for side: float in [-1.0, 1.0]:
+			for k in 8:
+				var t := 0.30 + 0.066 * k
+				var rim := Vector3((t - 0.5) * L, top + _sheer(t, L) + rail, side * _half_beam(t, B) * 0.89)
+				_box(st, rim, Vector3(L * 0.029, 0.18, 0.13), paint)
+				_box(st, rim + Vector3.UP * 0.2, Vector3(L * 0.03, 0.036, 0.15), TRIM)
 	# Stern gallery: lit window lights between gilt mullions, one row per deck.
 	var tz := _half_beam(0.0, B) * 0.86
 	var rows := maxi(1, int(d.decks))
@@ -314,7 +332,7 @@ static func _square_sails(L: float, B: float, h: float, n: int, marked: bool, wi
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var sp := SurfaceTool.new()
 	sp.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var w0 := (minf(B * 1.18, L * 0.36) + 0.4 / n) * wide
+	var w0 := (minf(B * 1.25, L * 0.36) + 0.4 / n) * wide
 	var bands := [[0.50, 0.16, 1.0], [0.79, 0.53, 0.82], [0.97, 0.81, 0.58]]
 	for b: Array in bands:
 		var y1: float = h * b[0]
@@ -324,7 +342,7 @@ static func _square_sails(L: float, B: float, h: float, n: int, marked: bool, wi
 		var off := 0.10 + L * 0.012
 		var top_l := Vector3(off, y1, -w)
 		var top_r := Vector3(off, y1, w)
-		_sheet(st, top_l, top_r, Vector3(off, y0, -wl), Vector3(off, y0, wl), w * 0.52, true, marked and y1 < h * 0.6)
+		_sheet(st, top_l, top_r, Vector3(off, y0, -wl), Vector3(off, y0, wl), w * 0.58, true, marked and y1 < h * 0.8)
 		_cylinder(sp, Vector3(off, y1 + 0.05, -w * 1.08), Vector3(off, y1 + 0.05, w * 1.08), 0.05 + L * 0.004, 0.05 + L * 0.004, WOOD, 6)
 	var m := st.commit()
 	sp.generate_normals()
@@ -339,7 +357,7 @@ static func _fore_aft_sail(span: float, h: float, lateen: bool, marked: bool) ->
 	if lateen:
 		var a := Vector3(span * 0.30, h * 0.26, 0.12)
 		var b := Vector3(-span * 0.52, h * 1.02, 0.12)
-		_sheet(st, a, b, Vector3(span * 0.22, h * 0.20, 0.12), Vector3(-foot, h * 0.18, 0.12), span * 0.18, false, false)
+		_sheet(st, a, b, Vector3(span * 0.22, h * 0.20, 0.12), Vector3(-foot, h * 0.18, 0.12), span * 0.18, false, marked)
 		_cylinder(sp, a, b, 0.07, 0.05, WOOD, 5)
 	else:
 		var throat := Vector3(-0.15, h * 0.70, 0)

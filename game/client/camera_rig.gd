@@ -3,12 +3,12 @@ extends Node3D
 ## Top-down / isometric chase camera. Right-drag (or two fingers) turns and tilts,
 ## wheel (or pinch) zooms, arrow keys turn. The view does not spin with the ship.
 
-var yaw := 0.7
-var pitch := deg_to_rad(50.0)
-var distance := 78.0
+var yaw := 0.48
+var pitch := deg_to_rad(36.0)
+var distance := 96.0
 var cam := Camera3D.new()
-var _want_distance := 78.0
-var _want_yaw := 0.7
+var _want_distance := 96.0
+var _want_yaw := 0.48
 var _shake := 0.0
 var _touches := {}
 var _started := false

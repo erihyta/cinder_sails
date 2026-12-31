@@ -1,12 +1,11 @@
 class_name Fx
 extends RefCounted
 ## The only place that knows about the EffectBlocks pack. The pack is git-ignored
-## (paid, not redistributable), so a checkout without it still runs: effects are
-## then simply skipped.
+## (paid, not redistributable). Powder, spray and flash lighting also work without it.
 
 const ROOT := "res://polyblocks/effectblocks/assets/"
 const SCENES := {
-	"muzzle": "stylized/smoke/eb_stylized_smoke_puff.tscn",
+	"muzzle": "stylized/smoke/eb_stylized_smoke_puff_soft.tscn",
 	"flash": "toon/impacts/eb_toon_impact_fire.tscn",
 	"splash": "toon/splash/eb_toon_splash_water.tscn",
 	"hit": "stylized/impacts/eb_stylized_impact_debris.tscn",
@@ -19,9 +18,14 @@ const SCENES := {
 	"loot": "stylized/magic/eb_stylized_magic_motes.tscn",
 	"buff": "colors/magic/eb_stylized_magic_aura_ring_green.tscn",
 }
-## Gun smoke should hang in the air; the pack tunes it for characters.
-const LINGER := { "muzzle": 1.7, "splash": 1.2, "hit": 1.2 }
+# The pack supplies the short initial burst. The slower drifting smoke is batched below.
+const LINGER := { "muzzle": 0.68, "splash": 1.1, "hit": 0.78 }
 const MAX_LIVE := 120
+
+static var _clouds: MultiMesh
+static var _bursts: Array[Dictionary] = []
+static var _lights: Array[OmniLight3D] = []
+static var _light_index := 0
 
 static var parent: Node3D
 static var _cache := {}
@@ -35,7 +39,7 @@ static func _scene(name: String) -> PackedScene:
 	return _cache[name]
 
 ## Instance everything once off-screen so the first broadside does not hitch.
-static func warm_up(under: Node3D) -> void:
+static func warm_up(under: Node3D, low: bool) -> void:
 	parent = under
 	_pool.clear()
 	_live = 0
@@ -43,9 +47,87 @@ static func warm_up(under: Node3D) -> void:
 		if n.ends_with("_loop"):
 			_scene(n)
 		else:
-			play(n, Vector3(0, -60, 0))
+			_pack(n, Vector3(0, -60, 0), 1.0, 0.0)
+	_bursts.clear()
+	_lights.clear()
+	_light_index = 0
+	for i in (2 if low else 8):
+		var light := OmniLight3D.new()
+		light.light_color = Color("ff943d")
+		light.visible = false
+		parent.add_child(light)
+		_lights.append(light)
+	_clouds = MultiMesh.new()
+	_clouds.transform_format = MultiMesh.TRANSFORM_3D
+	_clouds.use_custom_data = true
+	_clouds.instance_count = 96 if low else 384
+	_clouds.visible_instance_count = 0
+	_clouds.mesh = QuadMesh.new()
+	var bank := MultiMeshInstance3D.new()
+	bank.multimesh = _clouds
+	bank.material_override = Look.powder
+	bank.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(bank)
 
 static func play(name: String, pos: Vector3, size := 1.0, yaw := 0.0) -> void:
+	match name:
+		"muzzle", "blast", "hit", "splash":
+			_burst(name, pos, size, yaw)
+		"flash":
+			_flare(pos, size)
+	_pack(name, pos, size, yaw)
+
+static func _flare(pos: Vector3, size: float) -> void:
+	var light := _lights[_light_index]
+	_light_index = (_light_index + 1) % _lights.size()
+	light.position = pos
+	light.light_energy = 4.5 * size
+	light.omni_range = 7.0 + size * 2.5
+	light.visible = true
+
+static func _burst(name: String, pos: Vector3, size: float, yaw: float) -> void:
+	var water := name == "splash"
+	var blast := name == "blast"
+	var gun := name == "muzzle"
+	if blast: _flare(pos, size * 1.6)
+	var count := 7 if blast else 4
+	for i in count:
+		if _bursts.size() >= _clouds.instance_count: break
+		var dir := Vector3.RIGHT.rotated(Vector3.UP, yaw + randf_range(-0.32, 0.32) if gun else i * 2.4)
+		var travel := dir * size * randf_range(0.45, 2.1)
+		var life := randf_range(1.7, 2.9) if gun or blast else randf_range(0.68, 1.24)
+		var heat := 0.0 if water else (1.0 if gun or blast else 0.39)
+		_bursts.append({pos = pos, travel = travel, life = life, age = 0.0, seed = randf(),
+			scale = size * randf_range(1.7, 2.6), water = water, heat = heat})
+
+static func advance(delta: float, wind: Vector2) -> void:
+	for light in _lights:
+		if light.visible:
+			light.light_energy *= exp(-delta * 18.0)
+			light.visible = light.light_energy > 0.03
+	var drift := Vector3(wind.x, 0.0, wind.y) * delta * 2.7
+	var n := 0
+	for b in _bursts:
+		b.age += delta
+		var t: float = b.age / b.life
+		if t >= 1.0: continue
+		b.pos += drift
+		var extent: float = b.scale * (0.45 + sqrt(t) * 1.33)
+		var pos: Vector3 = b.pos + b.travel * (1.0 - exp(-t * 10.0))
+		var shape := Vector3.ONE * extent
+		if b.water:
+			pos.y += b.scale * 3.8 * t * (1.0 - t)
+			shape *= Vector3(0.55, 1.62, 1.0)
+		else:
+			pos.y += b.age * (0.7 + b.seed)
+		_clouds.set_instance_transform(n, Transform3D(Basis.IDENTITY.scaled(shape), pos))
+		_clouds.set_instance_custom_data(n, Color(t, b.seed, b.heat * exp(-b.age * 10.0), float(b.water)))
+		_bursts[n] = b
+		n += 1
+	_bursts.resize(n)
+	_clouds.visible_instance_count = n
+
+static func _pack(name: String, pos: Vector3, size: float, yaw: float) -> void:
 	var scene := _scene(name)
 	if scene == null or _live >= MAX_LIVE:
 		return
@@ -54,6 +136,14 @@ static func play(name: String, pos: Vector3, size := 1.0, yaw := 0.0) -> void:
 	if idle.is_empty():
 		node = scene.instantiate()
 		for p: GPUParticles3D in node.find_children("*", "GPUParticles3D", true, false):
+			if name == "muzzle":
+				var powder := p.process_material.duplicate() as ParticleProcessMaterial
+				powder.direction = Vector3(1, 0.4, 0).normalized()
+				powder.spread = 37.0
+				powder.color = Color(1.0, 0.92, 0.79, 0.54)
+				p.process_material = powder
+			elif name == "hit" and p.name in ["Dust", "Wave"]:
+				p.visible = false # keep flying fragments, replace the circular ground impact
 			p.lifetime *= float(LINGER.get(name, 1.0))
 			p.local_coords = true # otherwise the node scale moves particles but does not size them
 		if name == "splash":
@@ -69,7 +159,7 @@ static func play(name: String, pos: Vector3, size := 1.0, yaw := 0.0) -> void:
 	node.visible = true
 	node.position = pos
 	node.rotation.y = yaw
-	node.scale = Vector3.ONE * size
+	node.scale = Vector3.ONE * size * (0.66 if name == "muzzle" or name == "hit" else 1.0)
 	node.call("play")
 	if _loops(node): # sustained effects never finish on their own
 		node.get_tree().create_timer(0.9).timeout.connect(func() -> void: node.call("stop"))

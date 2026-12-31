@@ -10,6 +10,7 @@ static var sail: ShaderMaterial
 static var wake: ShaderMaterial
 static var foam: ShaderMaterial
 static var ripple: ShaderMaterial
+static var powder: ShaderMaterial
 static var spray: ShaderMaterial
 static var fire: ShaderMaterial
 static var calm: ShaderMaterial
@@ -26,6 +27,7 @@ static func setup(air: Atmosphere) -> void:
 	wake = _make(air, preload("res://client/shaders/wake.gdshader"))
 	foam = _make(air, preload("res://client/shaders/hull_foam.gdshader"))
 	ripple = _make(air, preload("res://client/shaders/ripple.gdshader"))
+	powder = _make(air, preload("res://client/shaders/powder.gdshader"))
 	spray = _make(air, preload("res://client/shaders/spray.gdshader"))
 	fire = _make(air, preload("res://client/shaders/fire_patch.gdshader"))
 	calm = _make(air, preload("res://client/shaders/calm_patch.gdshader"))

@@ -5,7 +5,8 @@ Top-down sailing, trading and broadside prototype in the spirit of Windward Hori
 | | |
 |---|---|
 | ![Town](docs/screenshots/harbour_town.jpg) | ![Sailing](docs/screenshots/sailing.jpg) |
-| ![Storm](docs/screenshots/storm.jpg) | ![Fleet](docs/screenshots/fleet.jpg) |
+| ![Afternoon](docs/screenshots/headland.jpg) | ![Broadside](docs/screenshots/guns.jpg) |
+| ![Harbour by night](docs/screenshots/beacon.jpg) | ![Storm](docs/screenshots/storm.jpg) |
 
 Open `game/project.godot` in Godot 4.8 and press F5.
 
@@ -42,12 +43,22 @@ Touch buttons appear on touchscreens; start with `-- touch` to see them on a PC,
 ## The effects pack
 
 EffectBlocks is paid and may not be redistributed, so it is git-ignored. On a fresh checkout copy the pack's
-`effectblocks` folder to `game/polyblocks/effectblocks`. Without it the game runs, minus those effects.
+`effectblocks` folder to `game/polyblocks/effectblocks`. Gun smoke, water plumes and flash lighting work without it.
+The pack adds the initial bursts, debris, fire, smoke columns and skill effects.
+
+## Visual tuning
+
+- `game/client/terrain.gd` builds the shoreline, layered rock shelves, trees, towns and quay. The coastline uses the simulation heightfield. The extra relief starts above the beach.
+- `game/client/ship_builder.gd` uses the existing class, rig and hull paint for sail borders and fittings. A custom look can override `sails.bands` (0–4) and `sails.border` (Color) without changing the hull or gun markers.
+- `game/client/fx.gd` combines the pack with wind-driven smoke and water plumes. Low detail caps these at 96 quads and two flash lights and skips the gulls and rotating spotlights.
 
 ## Checks
 
     godot --headless --path game --script res://tests/test_sim.gd
+    godot --headless --path game --script res://tests/shots.gd -- nosave only=models,looks
     godot --path game --script res://tests/shots.gd -- nosave out=<existing folder>
+
+For shorter visual checks, append `only=arrival,broadside,coast` to the last command. It captures the starting view, a volley, and Copperhook in morning light, afternoon haze and darkness. Append `low` to check the cheaper effects.
 
 ## Third-party
 

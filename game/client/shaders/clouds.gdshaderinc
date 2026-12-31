@@ -6,6 +6,6 @@ uniform float night = 0.0;
 
 // 1 in the sun, less under a cloud.
 float cloud_light(vec2 p) {
-	float n = textureLod(sea_tex, p / 760.0 + clouds.xy, 1.0).b * 0.68 + textureLod(sea_tex, p / 290.0 + clouds.xy * 1.6, 1.0).b * 0.32;
+	float n = textureLod(sea_tex, p / 522.0 + clouds.xy, 1.0).b * 0.68 + textureLod(sea_tex, p / 232.0 + clouds.xy * 1.6, 1.0).b * 0.32;
 	return 1.0 - smoothstep(-0.10, 0.14, n - (1.0 - clouds.z)) * clouds.w;
 }

@@ -11,7 +11,7 @@ extends RefCounted
 const KINDS: Array[String] = ["cannon", "shut", "strap", "figurehead", "lantern"]
 
 ## Hand-made parts and hulls, id -> Mesh or PackedScene. A captain's look names them:
-## {hull = id, cannon = id, .., paint = "#rrggbb", sails = {canvas, device, index}}.
+## {hull = id, cannon = id, .., paint = "#rrggbb", sails = {canvas, device, index, bands, border}}.
 ## A hull scene holds its meshes, and Marker3D nodes named Gun*, Strap*, Lantern*, Figurehead*,
 ## Mast* and Flag* (+Z outboard for guns and straps, the node's scale is the size). Sides are
 ## told apart by z, and guns are counted from the stern. Whatever has no marker goes

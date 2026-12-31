@@ -214,7 +214,7 @@ func _build_wake() -> void:
 		for c in WAKE_COLS:
 			verts.append(Vector3(t.pos.x, 0.0, t.pos.y))
 			uvs.append(Vector2(1.0 if live else 0.0, float(c) / (WAKE_COLS - 1)))
-			data.append_array([t.right.x, t.right.y, t.born, t.power])
+			data.append_array([t.right.x, t.right.y, t.born, 0.0 if i == 0 else t.power])
 			if i > 0 and c > 0:
 				var v := i * WAKE_COLS + c
 				idx.append_array([v - WAKE_COLS - 1, v - WAKE_COLS, v - 1, v - WAKE_COLS, v, v - 1])

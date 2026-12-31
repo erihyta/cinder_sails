@@ -90,6 +90,10 @@ func setup(g: Node3D) -> void:
 	_make_menu()
 
 func toast(text: String) -> void:
+	for old in _toasts:
+		if old.text == text:
+			old.age = 0.18
+			return
 	_toasts.append({ text = text, age = 0.0 })
 	if _toasts.size() > 4:
 		_toasts.pop_front()
@@ -157,10 +161,14 @@ func _draw() -> void:
 	if not game.touch:
 		_minimap(Rect2(size.x - 242, size.y - 242, 220, 220))
 	_gunnery(Vector2(size.x * 0.5, size.y - 74))
-	var y := size.y * 0.17
+	var y := 46.0
 	for t in _toasts:
 		var a := clampf(5.0 - t.age, 0.0, 1.0) * clampf(t.age * 6.0, 0.0, 1.0)
-		_text(Vector2(size.x * 0.5, y), t.text, 25, Color(PAPER, a), BOLD, 0.5, Color(0, 0.05, 0.08, a * 0.8))
+		var width := BOLD.get_string_size(t.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 23).x
+		var px := clampi(int(23.0 * (size.x - 744.0) / maxf(1.0, width)), 17, 23)
+		width = BOLD.get_string_size(t.text, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x
+		draw_rect(Rect2((size.x - width) * 0.5 - 15, y - 23, width + 30, 31), Color(INK, a * 0.76))
+		_text(Vector2(size.x * 0.5, y), t.text, px, Color(PAPER, a), BOLD, 0.5, Color(0, 0.05, 0.08, a * 0.8))
 		y += 32.0
 
 func _text(at: Vector2, s: String, px: int, col := PAPER, font: Font = MEDIUM, align := 0.0, outline := Color(0, 0.05, 0.08, 0.6)) -> float:
@@ -279,9 +287,14 @@ func _wind_rose(c: Vector2, r: float) -> void:
 	var on_screen := func(world: float) -> Vector2: return Vector2.from_angle(world).rotated(-turn)
 	draw_circle(c, r + 10.0, INK)
 	draw_arc(c, r + 10.0, 0, TAU, 64, LINE, 2.0, true)
-	for i in 16:
-		var d: Vector2 = on_screen.call(TAU * i / 16.0)
-		draw_line(c + d * (r + 5.0), c + d * (r - (3.0 if i % 4 == 0 else -1.0)), Color(LINE, 0.8), 2.0, true)
+	draw_arc(c, r + 1.0, 0, TAU, 96, Color(LINE, 0.56), 1.0, true)
+	draw_arc(c, r * 0.62, 0, TAU, 64, Color(LINE, 0.25), 1.0, true)
+	for i in 64:
+		var d: Vector2 = on_screen.call(TAU * i / 64.0)
+		if i % 4:
+			draw_line(c + d * (r + 6.0), c + d * (r + 3.0), Color(LINE, 0.53), 1.0, true)
+			continue
+		draw_line(c + d * (r + 5.0), c + d * (r - (4.0 if i % 16 == 0 else -1.0)), Color(LINE, 0.8), 2.0, true)
 	_text(c + (on_screen.call(-PI / 2.0) as Vector2) * (r - 13.0) + Vector2(0, 6), "N", 18, GOLD, BOLD, 0.5)
 	# Dead zone into the wind.
 	var into: float = (on_screen.call(game.sim.wind_to + PI) as Vector2).angle()
@@ -379,6 +392,10 @@ func _minimap(r: Rect2) -> void:
 	var src := Rect2((p.pos + Vector2(full, full) * 0.5 - Vector2(span, span) * 0.5) / full * WorldMap.N, Vector2(span, span) / full * WorldMap.N)
 	draw_rect(r, Color(0.05, 0.22, 0.31))
 	draw_texture_rect_region(_map_tex, r, src)
+	for i in range(1, 8):
+		var q := r.position + r.size * (i / 8.0)
+		draw_line(Vector2(q.x, r.position.y), Vector2(q.x, r.end.y), Color(PAPER, 0.09))
+		draw_line(Vector2(r.position.x, q.y), Vector2(r.end.x, q.y), Color(PAPER, 0.09))
 	var k := r.size.x / span
 	var c := r.get_center()
 	for port: Dictionary in game.sim.map.ports:

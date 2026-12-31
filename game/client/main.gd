@@ -83,7 +83,7 @@ func _ready() -> void:
 	add_child(land)
 	land.build(sim.map, low)
 	add_child(rig)
-	Fx.warm_up(self)
+	Fx.warm_up(self, low)
 	_balls = _swarm(_ball_mesh(), 4096)
 	_crates = _swarm(_crate_mesh(), 96)
 	_barrels = _swarm(_barrel_mesh(), 64, false, true)
@@ -99,9 +99,9 @@ func _ready() -> void:
 	_drain_events()
 	_load_settings()
 	hud.setup(self)
-	hud.toast("W / S set sail   ·   A / D steer")
-	hud.toast("Your guns fire by themselves   ·   Click a ship to pick the target")
-	hud.toast("Number keys use your skills: hold to aim, tap for a quick throw   ·   Choose them in port")
+	if not touch:
+		hud.toast("W / S   Set sail     ·     A / D   Steer     ·     Click   Focus fire")
+		hud.toast("1 – 3   Hold to aim or tap for a quick throw     ·     Choose skills in port")
 
 # --- Per frame --------------------------------------------------------------
 
@@ -126,7 +126,8 @@ func _process(delta: float) -> void:
 	guide.update(sim, player, views, rig.distance, cursor, showing_range, aiming_mortar, aiming_barrel)
 	air.fit_shadows(rig.sea_depths())
 	air.update(delta, sim, rig, ocean.focus())
-	land.update(air.night, player.pos)
+	Fx.advance(delta, Vector2.from_angle(sim.wind_to) * sim.wind_strength)
+	land.update(air.night, player.pos, ocean.time, sim.storm)
 	_draw_rings(delta)
 	_draw_swarms(alpha)
 	_draw_zones(alpha, delta)

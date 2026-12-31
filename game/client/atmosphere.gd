@@ -51,16 +51,16 @@ func setup(low: bool) -> void:
 	_env.tonemap_white = 1.6
 	_env.fog_enabled = true
 	_env.fog_mode = Environment.FOG_MODE_DEPTH
-	_env.fog_depth_curve = 1.2
+	_env.fog_depth_curve = 1.06
 	_env.fog_sky_affect = 0.25
 	_env.adjustment_enabled = true
-	_env.adjustment_saturation = 1.10
+	_env.adjustment_saturation = 1.04
 	_env.adjustment_contrast = 1.04
 	if not low:
 		_env.glow_enabled = true
-		_env.glow_intensity = 0.45
+		_env.glow_intensity = 0.63
 		_env.glow_hdr_threshold = 1.5
-	if RenderingServer.get_current_rendering_method() == "forward_plus":
+	if not low and RenderingServer.get_current_rendering_method() == "forward_plus":
 		_env.ssao_enabled = true
 		_env.ssao_radius = 1.6
 		_env.ssao_intensity = 1.6
@@ -120,11 +120,11 @@ func update(delta: float, sim: SimWorld, rig: CameraRig, sea: Vector2) -> void:
 	_env.ambient_light_color = top.lerp(horizon, 0.55).lerp(Color.WHITE, 0.12)
 	_env.ambient_light_energy = lerpf(a[5], b[5], t) + _flash * 0.6
 	_env.fog_light_color = horizon
-	_env.fog_depth_begin = lerpf(230.0, 70.0, storm)
-	_env.fog_depth_end = lerpf(900.0, 480.0, storm)
+	_env.fog_depth_begin = lerpf(138.0, 68.0, storm)
+	_env.fog_depth_end = lerpf(720.0, 420.0, storm)
 
 	_drift += Vector2.from_angle(sim.wind_to) * -delta * 0.0085 * sim.wind_strength
-	var clouds := Vector4(_drift.x, _drift.y, lerpf(0.36, 0.92, storm), lerpf(0.32, 0.22, night))
+	var clouds := Vector4(_drift.x, _drift.y, lerpf(0.43, 0.92, storm), lerpf(0.43, 0.19, night))
 	# Unlit effects have no sun of their own, so tint them to match the scene.
 	var lum := clampf(_sun.light_energy * 0.42 + _env.ambient_light_energy * 0.42, 0.0, 1.0)
 	var tint := (light.lerp(_env.ambient_light_color, 0.35) * lerpf(lum, 0.34, night)).lerp(Color.WHITE, 0.35 * (1.0 - night))
