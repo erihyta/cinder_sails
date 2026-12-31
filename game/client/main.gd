@@ -20,6 +20,9 @@ var ability := false
 var cursor := Vector2.INF ## the mouse on the sea; INF on touchscreens
 var aiming_mortar := false
 var aiming_guns := false
+const PICK := 70.0 ## how close to a ship a click counts, in screen points
+const FORGET := 320.0 ## metres at which a picked target is dropped
+var _pressed_at := Vector2.INF
 var _aim_spent := false ## already fired during this hold, so letting go should not
 var _ability_held := false
 var _taps := {} ## presses the sim has not seen yet; a frame can be shorter than a tick
@@ -78,7 +81,7 @@ func _ready() -> void:
 	_drain_events()
 	hud.setup(self)
 	hud.toast("W / S set sail   ·   A / D steer")
-	hud.toast("Space fires for you   ·   Hold E to aim, let go to fire")
+	hud.toast("Space fires for you   ·   Hold E to aim, let go to fire   ·   Click a ship to target it")
 
 # --- Per frame --------------------------------------------------------------
 
@@ -98,6 +101,7 @@ func _process(delta: float) -> void:
 	rig.follow(pv.position, player.vel, delta)
 	ocean.sea_state = lerpf(0.75, 1.10, clampf(sim.wind_strength - 0.5, 0.0, 1.0)) + sim.storm * 0.55
 	ocean.advance(delta, rig.position)
+	_check_target()
 	guide.update(sim, player, views, rig.distance, cursor, aiming_guns, aiming_mortar)
 	air.fit_shadows(rig.sea_depths())
 	air.update(delta, sim, rig, ocean.focus())
@@ -183,8 +187,34 @@ func toggle_ammo() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	rig.handle(event)
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT: # taps arrive here too
+		if event.pressed:
+			_pressed_at = Vector2.INF if aiming_guns or aiming_mortar else event.position
+		elif _pressed_at.distance_to(event.position) < 14.0:
+			_pick_target(event.position)
 	if event.is_action_pressed("port"):
 		hud.toggle_port()
+
+## Click a ship to make auto-aim prefer it; click open water to clear.
+func _pick_target(at: Vector2) -> void:
+	var best := PICK
+	player.in_target = 0
+	for id: int in views:
+		var s: ShipState = views[id].state
+		if not s.alive or not player.hostile_to(s) or s.pos.distance_to(player.pos) > FORGET:
+			continue
+		var mid: Vector3 = views[id].position + Vector3(0, views[id].model.mast_height * 0.3, 0)
+		if rig.cam.is_position_behind(mid):
+			continue
+		var d := rig.cam.unproject_position(mid).distance_to(at)
+		if d < best:
+			best = d
+			player.in_target = id
+
+func _check_target() -> void:
+	var t: ShipState = sim.ships.get(player.in_target)
+	if t == null or not t.alive or t.pos.distance_to(player.pos) > FORGET:
+		player.in_target = 0
 
 # --- Sim events -> visuals --------------------------------------------------
 

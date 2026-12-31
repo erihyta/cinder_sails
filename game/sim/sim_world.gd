@@ -260,7 +260,8 @@ func _fire_side(s: ShipState, side: float) -> void:
 func gun_place(s: ShipState, gun: int) -> float:
 	return (gun + 0.5) / float(s.def.guns) - 0.5
 
-## The enemy this side would shoot at by itself: the nearest one in range and arc.
+## The enemy this side would shoot at by itself: the one the captain picked
+## if it is in range and arc, otherwise the nearest that is.
 func auto_target(s: ShipState, side: float) -> ShipState:
 	var beam := s.starboard() * side
 	var best := float(s.def.range)
@@ -269,7 +270,11 @@ func auto_target(s: ShipState, side: float) -> ShipState:
 		if o.alive and s.hostile_to(o):
 			var to := o.pos - s.pos
 			var dist := to.length()
-			if dist < best and absf(beam.angle_to(to)) < TRAVERSE:
+			if dist > float(s.def.range) or absf(beam.angle_to(to)) >= TRAVERSE:
+				continue
+			if o.id == s.in_target:
+				return o
+			if dist < best:
 				best = dist
 				found = o
 	return found

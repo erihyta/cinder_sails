@@ -28,6 +28,7 @@ var in_fire_starboard := false
 var in_ability := false
 var in_aim := Vector2.INF ## world point, or INF for auto-aim
 var in_ammo := Ammo.ROUND
+var in_target := 0 ## ship the captain picked for auto-aim, or 0
 
 # Condition
 var hp := 1.0

@@ -17,6 +17,7 @@ Open `game/project.godot` in Godot 4.8 and press F5.
 | Hold E | aim at the cursor: shows each ball's path, red for guns that cannot swing that far; let go for a broadside |
 | Hold E + left mouse | fire at will: each gun goes off as soon as it is loaded |
 | Shift | class ability (siege mortar: hold to see where it lands, release to fire) |
+| Left click a ship | experimental: auto-aim prefers it while it is in range and arc; click water to clear |
 | R | round shot / chain shot (chain tears sails) |
 | F | enter port: trade, repair, buy ships |
 | Right-drag, Left / Right arrows (or Z / C) | turn and tilt the camera |

@@ -80,6 +80,13 @@ func _init() -> void:
 	t.pos = s.pos + Vector2(10, 40)
 	check(w.auto_target(s, 1.0) == t and w.auto_target(s, -1.0) == null, "auto target is on the right side")
 
+	var far_one := w.add_ship("wayfarer", ShipState.Faction.PIRATE, s.pos + Vector2(-10, 60), 0.0, false)
+	s.in_target = far_one.id
+	check(w.auto_target(s, 1.0) == far_one, "auto-aim prefers the picked ship over a nearer one")
+	far_one.pos = s.pos + Vector2(60, 5)
+	check(w.auto_target(s, 1.0) == t, "and falls back to the nearest while the picked one is out of arc")
+	w.ships.erase(far_one.id)
+
 	# The drawn path must tell the truth about a target that is not moving.
 	w.map.heights.fill(-10.0)
 	t.pos = s.pos + Vector2(4, 40); t.vel = Vector2.ZERO

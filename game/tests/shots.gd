@@ -134,6 +134,7 @@ func run() -> void:
 		await point(a1.pos); await snap("aim_hit")
 		await point(p.pos + p.starboard() * 60.0 + p.forward() * 30.0); await snap("aim_water")
 		await point(p.pos + p.forward() * 50.0); await snap("aim_blind")
+		g.rig.set_view(0.6, 55, 190); await wait(0.5); await point(p.pos + p.starboard() * 60.0); await snap("aim_range"); g.rig.set_view(0.6, 52, 120); await wait(0.5)
 		refit("majesty"); await point(p.pos + p.starboard().rotated(-0.62) * 60.0); await snap("aim_part")
 		await press(KEY_E, false); await wait(0.2); await snap("aim_part_fired")
 		refit("resolve")
@@ -149,6 +150,18 @@ func run() -> void:
 		await wait(0.3)
 		print("input: mortar waits for release %s, fires on release %s" % [not early, p.ability_cd > 0.0])
 		a1.alive = false; a2.alive = false
+	if want("target"):
+		refit("resolve"); place(Vector2(-60, 20), 0.3); p.in_sail = 2; p.speed = 8.0; sky(10.0, 0.0)
+		var near_one := foe("wayfarer", Vector2(4, 34), 0.3); near_one.in_sail = 2; near_one.speed = 8.0
+		var far_one := foe("marigold", Vector2(-34, 58), 0.3); far_one.in_sail = 2; far_one.speed = 8.0
+		g.rig.set_view(0.6 + PI, 52, 120)
+		await wait(0.6)
+		await point(far_one.pos); await click(0.1); await wait(0.1)
+		var picked: bool = p.in_target == far_one.id and g.sim.auto_target(p, 1.0) == far_one
+		await snap("target")
+		await point(p.pos + p.forward() * 45.0); await click(0.1)
+		print("input: click picks the far ship %s, click on water clears %s, no shot fired %s" % [picked, p.in_target == 0, p.loaded(1.0) == int(p.def.guns)])
+		near_one.alive = false; far_one.alive = false
 	if want("foam"): # the collar must stream aft: compare frames
 		refit("wayfarer"); place(Vector2(-60, 20), 0.3); p.in_sail = 3; p.speed = 11.0; sky(10.0, 0.0)
 		g.rig.set_view(0.9, 48, 36)
