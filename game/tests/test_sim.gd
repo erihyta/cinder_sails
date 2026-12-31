@@ -18,7 +18,7 @@ func open_water(w: SimWorld) -> Vector2:
 
 func _init() -> void:
 	check(ShipCatalog.all().size() == 33 and ShipCatalog.playable().size() == 10, "catalog: 33 ships, 10 playable")
-	check(ShipCatalog.rate_for_xp(0) == 7 and ShipCatalog.rate_for_xp(500) == 5, "XP unlocks rates")
+	check(ShipCatalog.tier_for_xp(0) == 1 and ShipCatalog.tier_for_xp(500) == 3 and ShipCatalog.tier_for_xp(99999) == 7, "XP unlocks tiers")
 	check(Sailing.efficiency(45, 0.0) > Sailing.efficiency(45, 1.0), "fore-and-aft rigs point higher")
 	check(Sailing.efficiency(180, 1.0) > Sailing.efficiency(180, 0.0), "square rigs run faster")
 
@@ -91,11 +91,21 @@ func _init() -> void:
 	s.pos = w.map.ports[0].pos; s.vel = Vector2.ZERO; s.gold = 1000; s.xp = 0
 	check(w.trade(s, "Sugar", 5) and s.cargo["Sugar"] == 5, "buy goods")
 	check(w.trade(s, "Sugar", -5) and s.gold == 1000, "sell goods")
-	check(not w.buy_ship(s, "resolve"), "rate VI locked without XP")
+	check(not w.buy_ship(s, "resolve"), "tier 2 locked without XP")
 	s.xp = 200
 	check(not w.buy_ship(s, "ironwood") and w.buy_ship(s, "resolve") and s.gold == 100, "buy a ship; planned ships are refused")
 	for p in w.map.ports:
 		check(w.map.height_at(p.pos) < -1.5, "%s dock is afloat (%.1f)" % [p.name, w.map.height_at(p.pos)])
+
+	# Server cost. Before the soak: Windows slows a windowless process down after about ten seconds.
+	for n: int in [20, 100]:
+		w = SimWorld.new()
+		while w.ships.size() < n:
+			w._spawn_npc(ShipState.Faction.PIRATE if w.ships.size() % 2 else ShipState.Faction.MERCHANT)
+		var t0 := Time.get_ticks_usec()
+		for i in 300:
+			w.step()
+		print("bench: %3d ships  %.2f ms per tick (budget 33 ms)" % [n, (Time.get_ticks_usec() - t0) / 300000.0])
 
 	# Soak: a populated world for five minutes.
 	w = SimWorld.new()
@@ -112,15 +122,5 @@ func _init() -> void:
 	for o: ShipState in w.ships.values():
 		bad = bad or not o.pos.is_finite() or absf(o.pos.x) > 800.0 or absf(o.pos.y) > 800.0
 	check(not bad and w.ships.size() >= 15, "5 min soak: %d ships, %d shots, %d groundings" % [w.ships.size(), fights, aground])
-
-	# Server cost.
-	for n: int in [20, 100]:
-		w = SimWorld.new()
-		while w.ships.size() < n:
-			w._spawn_npc(ShipState.Faction.PIRATE if w.ships.size() % 2 else ShipState.Faction.MERCHANT)
-		var t0 := Time.get_ticks_usec()
-		for i in 300:
-			w.step()
-		print("bench: %3d ships  %.2f ms per tick (budget 33 ms)" % [n, (Time.get_ticks_usec() - t0) / 300000.0])
 	print("%d failed" % fails)
 	quit(1 if fails else 0)

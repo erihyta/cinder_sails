@@ -5,7 +5,7 @@ Decision: the game rules run in 2D and the client draws them in 3D.
 - Ships move on a plane. Heading, speed, broadside arcs, grounding and ramming are all 2D problems. Waves, heel, sails and recoil are cosmetic.
 - `SimWorld` (`game/sim/`) is plain data and maths at 30 ticks/s: no nodes, no physics server, no rendering. Cannonballs carry a height value for their arc, which is the only third dimension.
 - The client sends intent only (rudder, sail notch, fire, aim point, ability, ammo) through the `in_*` fields of `ShipState`. AI ships use the same fields.
-- With no aim point the sim picks the target (`auto_target`) and shoots at where it is now, without leading it. An aim point lets the player lead. `client/aim_guide.gd` draws both by asking the same sim functions.
+- With no aim point the sim picks the target (`auto_target`) and shoots at where it is now, without leading it. An aim point lets the player lead. `client/aim_guide.gd` marks the automatic targets by asking the same sim functions.
 - `ShipView` interpolates between ticks and reads one-off `events` (cannon, hit, splash, sink) for effects.
 - Time of day and storms are sim state too, so all players would share the same weather; `client/atmosphere.gd` only draws them.
 - Islands are one heightfield. The sim grounds ships on it, the terrain mesh is built from it, and the water shader colours its shallows from it.

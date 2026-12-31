@@ -1,8 +1,7 @@
 class_name AimGuide
 extends Node3D
 ## Marks on the water that show what the guns will do: an outline round the ship
-## each side would auto-aim at, the firing arcs, where a shot at the cursor lands,
-## and the mortar's landing circle. Asks the sim, so it never disagrees with it.
+## each side would auto-aim at, the firing arcs, and the mortar's landing circle. Asks the sim, so it never disagrees with it.
 
 const GOLD := Color(1.0, 0.80, 0.36)
 const PALE := Color(0.92, 0.97, 1.0)
@@ -13,7 +12,6 @@ var _flat := _material(0)
 var _fan := _material(1)
 var _arcs: Array[MeshInstance3D] = []
 var _targets: Array[MeshInstance3D] = []
-var _landing: MeshInstance3D
 var _mortar: MeshInstance3D
 
 func setup(ocean: Ocean, air: Atmosphere) -> void:
@@ -32,11 +30,10 @@ func setup(ocean: Ocean, air: Atmosphere) -> void:
 	for i in 2:
 		_arcs.append(_add(fan, _fan))
 		_targets.append(_add(plane, _flat))
-	_landing = _add(plane, _flat)
 	_mortar = _add(plane, _flat)
 
-## `cursor` is INF when there is no mouse. `firing` is the left button being held.
-func update(sim: SimWorld, p: ShipState, views: Dictionary, zoom: float, cursor: Vector2, firing: bool, mortar: bool) -> void:
+## `cursor` is INF when there is no mouse.
+func update(sim: SimWorld, p: ShipState, views: Dictionary, zoom: float, cursor: Vector2, mortar: bool) -> void:
 	for n: MeshInstance3D in get_children():
 		n.visible = false
 	if not p.alive:
@@ -58,10 +55,6 @@ func update(sim: SimWorld, p: ShipState, views: Dictionary, zoom: float, cursor:
 		var at := sim.mortar_landing(p, cursor)
 		if at != Vector2.INF:
 			_show(_mortar, at, Vector2.RIGHT, Vector2(0.0, p.def.mortar.radius), Color(FIRE, 0.95) if p.ability_cd <= 0.0 else Color(PALE, 0.45), 0.22)
-	elif cursor != Vector2.INF and (foe_near or firing):
-		var side := 1.0 if p.starboard().dot(cursor - p.pos) > 0.0 else -1.0
-		var ready := (p.reload_starboard if side > 0.0 else p.reload_port) <= 0.0
-		_show(_landing, sim.landing(p, side, cursor), p.forward(), Vector2(float(p.def.length) * 0.31, 1.1), Color(PALE, 0.85 if ready else 0.35), 0.18)
 
 func _show(n: MeshInstance3D, at: Vector2, dir: Vector2, size: Vector2, paint: Color, fill: float) -> void:
 	n.visible = true

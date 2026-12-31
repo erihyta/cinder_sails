@@ -18,7 +18,6 @@ var fire_starboard := false
 var fire_auto := false
 var ability := false
 var cursor := Vector2.INF ## the mouse on the sea; INF on touchscreens
-var aiming_guns := false
 var aiming_mortar := false
 var _ability_held := false
 var _taps := {} ## presses the sim has not seen yet; a frame can be shorter than a tick
@@ -97,7 +96,7 @@ func _process(delta: float) -> void:
 	rig.follow(pv.position, player.vel, delta)
 	ocean.sea_state = lerpf(0.75, 1.10, clampf(sim.wind_strength - 0.5, 0.0, 1.0)) + sim.storm * 0.55
 	ocean.advance(delta, rig.position)
-	guide.update(sim, player, views, rig.distance, cursor, aiming_guns, aiming_mortar)
+	guide.update(sim, player, views, rig.distance, cursor, aiming_mortar)
 	air.fit_shadows(rig.sea_depths())
 	air.update(delta, sim, rig, ocean.focus())
 	land.update(air.night, player.pos)
@@ -120,7 +119,6 @@ func _read_input() -> void:
 	player.in_ability = false
 	player.in_aim = Vector2.INF
 	aiming_mortar = false
-	aiming_guns = false
 	if busy:
 		_ability_held = false
 		_taps.clear()
@@ -139,7 +137,6 @@ func _read_input() -> void:
 	if Input.is_action_pressed("fire_starboard") or fire_starboard or _taps.has("starboard"): player.in_fire_starboard = true
 	# Aimed fire: the left button shoots at the cursor.
 	if not touch and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and get_viewport().gui_get_hovered_control() == null:
-		aiming_guns = true
 		player.in_aim = cursor
 		player.in_fire_starboard = player.starboard().dot(cursor - player.pos) > 0.0
 		player.in_fire_port = not player.in_fire_starboard

@@ -109,19 +109,19 @@ func _captain_card(o: Vector2) -> void:
 	_card(Rect2(o, Vector2(330, 176)))
 	o += Vector2(18, 32)
 	var w := _text(o, p.def.name, 27, GOLD, BOLD)
-	_text(o + Vector2(w + 10, 0), "%s · Rate %s" % [(p.def.cls as String).capitalize(), ShipCatalog.RATE_NAMES[int(p.def.rate)]], 18, DIM)
+	_text(o + Vector2(w + 10, 0), "%s · Tier %d" % [(p.def.cls as String).capitalize(), p.def.tier], 18, DIM)
 	_bar(Rect2(o + Vector2(0, 14), Vector2(294, 18)), p.hp / float(p.def.hp), RED.lerp(GREEN, p.hp / float(p.def.hp)))
 	_text(o + Vector2(6, 29), "Hull %d / %d" % [ceili(p.hp), p.def.hp], 16, PAPER, BOLD)
 	_bar(Rect2(o + Vector2(0, 38), Vector2(294, 12)), p.sail_hp, Color(0.80, 0.77, 0.66))
 	_text(o + Vector2(6, 49), "Sails", 13, PAPER, BOLD)
 	_text(o + Vector2(0, 80), "%d gold" % p.gold, 21, GOLD, BOLD)
 	_text(o + Vector2(294, 80), "Hold %d / %d" % [p.cargo_used(), p.def.cargo], 18, DIM, MEDIUM, 1.0)
-	# Captain XP towards the next rate.
-	var rate := ShipCatalog.rate_for_xp(p.xp)
-	var from := ShipCatalog.xp_for_rate(rate)
-	var to := ShipCatalog.xp_for_rate(rate - 1) if rate > 1 else from
+	# Captain XP towards the next tier.
+	var tier := ShipCatalog.tier_for_xp(p.xp)
+	var from := ShipCatalog.xp_for_tier(tier)
+	var to := ShipCatalog.xp_for_tier(tier + 1) if tier < ShipCatalog.MAX_TIER else from
 	_bar(Rect2(o + Vector2(0, 98), Vector2(294, 8)), 1.0 if to == from else float(p.xp - from) / (to - from), Color(0.42, 0.68, 0.90))
-	_text(o + Vector2(0, 126), "Captain of Rate %s" % ShipCatalog.RATE_NAMES[rate], 17, PAPER)
+	_text(o + Vector2(0, 126), "Captain, tier %d" % tier, 17, PAPER)
 	_text(o + Vector2(294, 126), "%d / %d XP" % [p.xp, to], 17, DIM, MEDIUM, 1.0)
 
 ## Rotates with the camera, so "up" is always up-screen.
@@ -222,7 +222,7 @@ func _ship_tags() -> void:
 			continue
 		var c := cam.unproject_position(at)
 		var hostile: bool = game.player.hostile_to(s)
-		_text(c - Vector2(0, 6), "%s  %s" % [s.def.name, ShipCatalog.RATE_NAMES[int(s.def.rate)]], 16, RED.lightened(0.25) if hostile else PAPER, BOLD, 0.5)
+		_text(c - Vector2(0, 6), "%s  T%d" % [s.def.name, s.def.tier], 16, RED.lightened(0.25) if hostile else PAPER, BOLD, 0.5)
 		_bar(Rect2(c - Vector2(34, 0), Vector2(68, 6)), s.hp / float(s.def.hp), RED if hostile else GREEN)
 	if _hit > 0.0:
 		var m := get_local_mouse_position()
@@ -291,7 +291,7 @@ func _fill_port() -> void:
 	ships.add_theme_constant_override("h_separation", 16)
 	_body.add_child(ships)
 	for d in ShipCatalog.playable():
-		_label(ships, "%s   %s" % [ShipCatalog.RATE_NAMES[int(d.rate)], d.name], 20, GOLD if d.id == p.def.id else PAPER)
+		_label(ships, "T%d   %s" % [d.tier, d.name], 20, GOLD if d.id == p.def.id else PAPER)
 		_label(ships, "%s · %s" % [(d.cls as String).capitalize(), d.hull], 18, DIM, true)
 		_label(ships, "hull %d   speed %.1f   guns %d×2   hold %d" % [d.hp, d.speed, d.guns, d.cargo], 18, DIM)
 		if d.id == p.def.id:
