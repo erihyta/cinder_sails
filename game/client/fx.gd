@@ -15,6 +15,7 @@ const SCENES := {
 	"sink": "stylized/explosions/eb_stylized_explosion_debris.tscn",
 	"smoke_loop": "stylized/smoke/eb_stylized_smoke_column.tscn",
 	"fire_loop": "stylized/fire/eb_stylized_fire_burning.tscn",
+	"mend_loop": "stylized/magic/eb_stylized_magic_healing_aura.tscn",
 	"loot": "stylized/magic/eb_stylized_magic_motes.tscn",
 	"buff": "colors/magic/eb_stylized_magic_aura_ring_green.tscn",
 }

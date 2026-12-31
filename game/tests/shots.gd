@@ -219,7 +219,7 @@ func run() -> void:
 		print("input: Esc opens the menu %s, world waits %s, Esc closes and sails on %s" % [opened, paused, not g.hud.menu_open() and p.pos != stood])
 	if want("barrels"):
 		refit("wayfarer"); place(Vector2(-60, 20), 0.3); p.in_sail = 2; p.speed = 8.0; sky(10.0, 0.0)
-		p.in_guns_free = false
+		p.in_guns_free = false; p.slots = 2; p.barrels = [0, 1, 2, 3] as Array[int]
 		var chaser := foe("resolve", -p.forward() * 46.0, 0.3); chaser.in_sail = 2; chaser.speed = 8.0
 		g.rig.set_view(1.9, 46, 110); await wait(0.6)
 		await point(p.pos - p.forward() * 40.0); await press(KEY_1, true); await snap("barrel_aim")
@@ -235,6 +235,27 @@ func run() -> void:
 		print("input: a tap on 2 throws at the enemy %s, burning %s" % [p.barrel_cd[1] > 0.0, chaser.burn > 0.0])
 		sky(23.0, 0.0); await wait(1.5); await snap("fire_night"); sky(10.0, 0.0)
 		p.in_guns_free = true; chaser.alive = false
+	if want("patches"):
+		refit("valiant"); place(Vector2(-60, 20), 0.3); p.in_sail = 1; p.speed = 4.0; sky(10.0, 0.0)
+		p.slots = 3; p.barrels = [2, 3, 1, 0] as Array[int]; p.hp = float(p.def.hp) * 0.4; p.in_guns_free = false
+		var hunter := foe("resolve", Vector2(14, 52), 0.3); hunter.in_sail = 1; hunter.speed = 4.0
+		g.rig.set_view(0.6 + PI, 50, 125); await wait(0.6)
+		await key(KEY_1, 0.08); await wait(1.6); await snap("repair")
+		print("input: a tap on 1 mends the own ship %s" % p.mending)
+		await point(p.pos + Vector2(10, 40)); await press(KEY_2, true); await snap("fog_aim")
+		var mist: Vector2 = p.pos + Vector2(10, 40)
+		root.warp_mouse(g.rig.cam.unproject_position(Vector3(mist.x, 0, mist.y))) # again: a hand on the real mouse moves it
+		await press(KEY_2, false)
+		await wait(2.0); await snap("fog_out")
+		print("input: key 2 throws fog %s, enemy hidden %s" % [p.barrel_cd[3] > 0.0, not g.sim.can_see(p, hunter)])
+		sky(23.0, 0.0); await wait(0.5); await snap("fog_night"); sky(10.0, 0.0)
+		p.barrel_cd[3] = 0.0; g.sim.zones.clear()
+		await key(KEY_2, 0.08); await wait(2.0); await snap("fog_in")
+		if g.touch:
+			p.barrel_cd[2] = 0.0
+			await click_ui(g.hud._throws[0])
+			print("input: touch button throws %s" % (p.barrel_cd[2] > 0.0))
+		p.in_guns_free = true; hunter.alive = false; g.sim.zones.clear()
 	if want("admin"):
 		var gold: int = p.gold
 		var xp: int = p.xp
@@ -248,7 +269,10 @@ func run() -> void:
 		print("input: F1 opens the admin panel %s, buttons give gold and XP %s, Esc closes it %s" % [up, given, not g.hud.panel_open()])
 	if want("port"):
 		place(g.sim.map.ports[0].pos, 1.0); p.gold = 1200; p.xp = 200; p.in_sail = 0; p.speed = 0.0
-		await wait(0.4); g.hud.toggle_port(); await wait(0.3); await snap("port"); g.hud.toggle_port()
+		await wait(0.4); g.hud.toggle_port(); await wait(0.3); await snap("port")
+		var pick: Button = g.hud._body.find_children("*", "Button", true, false).filter(func(b: Button) -> bool: return b.text == "Fog")[0]
+		await click_ui(pick); await wait(0.2); await snap("port2")
+		print("input: port puts fog in slot 1 %s" % (p.barrels[0] == 3)); g.hud.toggle_port()
 	if want("big"):
 		refit("colossus"); place(Vector2(-60, 20), 0.3); p.in_sail = 3; p.speed = 7.0
 		foe("majesty", Vector2(20, 50), 0.3, ShipState.Faction.PLAYER).in_sail = 3
@@ -260,11 +284,15 @@ func run() -> void:
 		place(Vector2(-60, 20), 0.3); p.in_sail = 3
 		g.rig.set_view(0.9, 48, 90)
 		await wait(0.7)
-		var n := 0
-		var worst := 0.0
-		var t0 := Time.get_ticks_usec(); var last := t0
-		while Time.get_ticks_usec() - t0 < 3000000:
-			await process_frame
-			var now := Time.get_ticks_usec(); worst = maxf(worst, (now - last) / 1000.0); last = now; n += 1
-		print("perf: avg %.2f ms, worst %.1f ms, %d draw calls, %dk primitives" % [3000.0 / n, worst, RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME) / 1000])
+		for fogs in [0, 3]:
+			for i in fogs:
+				g.sim.zones.append({ id = 90000 + i, kind = "fog", owner = p.id, pirate = false, pos = p.pos + Vector2(i * 14, 10), prev = p.pos, radius = 22.0, left = 10.0, power = 0.0 })
+			await wait(0.6)
+			var n := 0
+			var worst := 0.0
+			var t0 := Time.get_ticks_usec(); var last := t0
+			while Time.get_ticks_usec() - t0 < 3000000:
+				await process_frame
+				var now := Time.get_ticks_usec(); worst = maxf(worst, (now - last) / 1000.0); last = now; n += 1
+			print("perf, %d fogs: avg %.2f ms, worst %.1f ms, %d draw calls, %dk primitives" % [fogs, 3000.0 / n, worst, RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME) / 1000])
 	quit()

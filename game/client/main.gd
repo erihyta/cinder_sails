@@ -17,9 +17,10 @@ var steer := 0.0 ## from the touch controls
 var ability := false
 var cursor := Vector2.INF ## the mouse on the sea; INF on touchscreens
 var aiming_mortar := false
-var aiming_barrel := -1 ## index into SimWorld.BARRELS while its key is held
+var aiming_barrel := -1 ## index into SimWorld.BARRELS while the key of its slot is held
 var _barrel_for := 0.0 ## seconds it has been held
 var _barrel_off := false ## called off: ignore the keys until they are let go
+const BARREL_TINT: Array[Color] = [Color(1, 1, 1), Color(1.0, 0.62, 0.35), Color(0.55, 1.35, 0.75), Color(1.2, 1.9, 3.2)]
 const TAP := 0.2 ## a shorter press throws without aiming
 var _right_at := Vector2.INF
 var _barrels: MultiMeshInstance3D
@@ -40,6 +41,7 @@ var guide := AimGuide.new()
 var _ripples: MultiMeshInstance3D
 var _rings: Array[Dictionary] = []
 var _marker: MeshInstance3D
+var _marker_paint: StandardMaterial3D
 var _saved := 0.0
 @onready var hud: Hud = $UI/Hud
 
@@ -47,7 +49,7 @@ func _enter_tree() -> void:
 	_bind("sail_up", [KEY_W]); _bind("sail_down", [KEY_S])
 	_bind("left", [KEY_A]); _bind("right", [KEY_D])
 	_bind("range", [KEY_E]); _bind("hold_fire", [KEY_Q])
-	_bind("barrel0", [KEY_1]); _bind("barrel1", [KEY_2]); _bind("ability", [KEY_SHIFT]); _bind("ammo", [KEY_R]); _bind("port", [KEY_F]); _bind("menu", [KEY_ESCAPE]); _bind("admin", [KEY_F1])
+	_bind("barrel0", [KEY_1]); _bind("barrel1", [KEY_2]); _bind("barrel2", [KEY_3]); _bind("ability", [KEY_SHIFT]); _bind("ammo", [KEY_R]); _bind("port", [KEY_F]); _bind("menu", [KEY_ESCAPE]); _bind("admin", [KEY_F1])
 	_bind("cam_left", [KEY_LEFT, KEY_Z]); _bind("cam_right", [KEY_RIGHT, KEY_C])
 
 func _bind(action: String, keys: Array) -> void:
@@ -70,13 +72,15 @@ func _ready() -> void:
 	add_child(guide)
 	guide.setup(ocean, air)
 	ocean.share_seabed(Look.fire)
+	ocean.share_seabed(Look.calm)
+	ZoneView.low = low
 	add_child(land)
 	land.build(sim.map, low)
 	add_child(rig)
 	Fx.warm_up(self)
 	_balls = _swarm(_ball_mesh(), 4096)
 	_crates = _swarm(_crate_mesh(), 96)
-	_barrels = _swarm(_barrel_mesh(), 64)
+	_barrels = _swarm(_barrel_mesh(), 64, false, true)
 	_ripples = _swarm(_ripple_mesh(), 64, true)
 	_target_marker()
 	var home := sim.map.ports[0]
@@ -90,7 +94,7 @@ func _ready() -> void:
 	hud.setup(self)
 	hud.toast("W / S set sail   ·   A / D steer")
 	hud.toast("Your guns fire by themselves   ·   Click a ship to pick the target")
-	hud.toast("1 and 2 throw barrels: hold to aim, tap to let the crew aim")
+	hud.toast("Number keys throw barrels: hold to aim, tap for a quick throw   ·   Choose them in port")
 
 # --- Per frame --------------------------------------------------------------
 
@@ -166,10 +170,14 @@ func _read_input(delta: float) -> void:
 ## to the crew; a right click calls it off.
 func _read_barrels(delta: float) -> void:
 	var down := -1
-	for i in SimWorld.BARRELS.size():
-		if Input.is_action_just_pressed("barrel%d" % i) or i == aiming_barrel and Input.is_action_pressed("barrel%d" % i):
-			down = i
-	if Input.is_action_pressed("barrel0") or Input.is_action_pressed("barrel1"):
+	var any := false
+	var carried := player.carried()
+	for i in carried.size():
+		var key := "barrel%d" % i
+		any = any or Input.is_action_pressed(key)
+		if Input.is_action_just_pressed(key) or carried[i] == aiming_barrel and Input.is_action_pressed(key):
+			down = carried[i]
+	if any:
 		if _barrel_off: down = -1
 	else:
 		_barrel_off = false
@@ -183,7 +191,7 @@ func _read_barrels(delta: float) -> void:
 		player.in_throw = _taps.throw
 
 func throw_barrel(kind: int, at := Vector2.INF) -> void:
-	if player.barrel_cd[kind] <= 0.0 and sim.throw_landing(player, at) == Vector2.INF:
+	if player.barrel_cd[kind] <= 0.0 and sim.throw_landing(player, kind, at) == Vector2.INF:
 		hud.toast("Nobody close enough to throw at")
 		return
 	_taps.barrel = kind
@@ -216,13 +224,18 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("port"):
 		hud.toggle_port()
 
+## Touch buttons go by slot.
+func throw_slot(slot: int) -> void:
+	if slot < player.slots:
+		throw_barrel(player.barrels[slot])
+
 ## Click a ship to make auto-aim prefer it; click open water to clear.
 func _pick_target(at: Vector2) -> void:
 	var best := PICK
 	player.in_target = 0
 	for id: int in views:
 		var s: ShipState = views[id].state
-		if not s.alive or not player.hostile_to(s) or s.pos.distance_to(player.pos) > FORGET:
+		if not s.alive or not player.hostile_to(s) or s.pos.distance_to(player.pos) > FORGET or not sim.can_see(player, s):
 			continue
 		var mid: Vector3 = views[id].position + Vector3(0, views[id].model.mast_height * 0.3, 0)
 		if rig.cam.is_position_behind(mid):
@@ -270,9 +283,12 @@ func _drain_events() -> void:
 					_show_marker(e.target, e.radius, e.time)
 			"throw":
 				if near: Fx.play("muzzle", _on_sea(e.pos, 4.0), 1.4)
-				if e.ship == player.id: _show_marker(e.target, e.radius, e.time)
+				if e.ship == player.id: _show_marker(e.target, e.radius, e.time, AimGuide.barrel_paint(e.barrel))
 			"light":
-				if near:
+				if near and e.kind != "fire":
+					Fx.play("dust" if e.kind == "fog" else "splash", _on_sea(e.pos), 2.4)
+					_ring(e.pos, 9.0, 2.4)
+				elif near:
 					Fx.play("flash", _on_sea(e.pos, 0.5), 3.0)
 					Fx.play("dust", _on_sea(e.pos), 2.4)
 			"splash":
@@ -325,6 +341,7 @@ func _draw_swarms(alpha: float) -> void:
 		if b.barrel >= 0:
 			if kegs < _barrels.multimesh.instance_count:
 				var tumble := Basis(Vector3(b.dir.y, 0, -b.dir.x), -float(b.t) * float(b.dist) * 0.16)
+				_barrels.multimesh.set_instance_color(kegs, BARREL_TINT[b.barrel])
 				_barrels.multimesh.set_instance_transform(kegs, Transform3D(tumble.scaled(Vector3.ONE * 1.5), Vector3(p.x, lerpf(b.prev_h, b.h, alpha), p.y)))
 				kegs += 1
 			continue
@@ -350,7 +367,7 @@ func _draw_zones(alpha: float, delta: float) -> void:
 			add_child(v)
 			v.setup(z, ocean)
 			_zone_views[z.id] = v
-		_zone_views[z.id].update(z, alpha, delta, ocean)
+		_zone_views[z.id].update(z, alpha, delta, ocean, views[player.id].flat_pos)
 	for id: int in _zone_views.keys():
 		if not live.has(id):
 			_zone_views[id].queue_free()
@@ -382,10 +399,11 @@ func _ripple_mesh() -> Mesh:
 	m.material = Look.ripple
 	return m
 
-func _swarm(mesh: Mesh, count: int, custom := false) -> MultiMeshInstance3D:
+func _swarm(mesh: Mesh, count: int, custom := false, tinted := false) -> MultiMeshInstance3D:
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_custom_data = custom
+	mm.use_colors = tinted
 	mm.mesh = mesh
 	mm.instance_count = count
 	mm.visible_instance_count = 0
@@ -441,12 +459,14 @@ func _target_marker() -> void:
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.no_depth_test = true
 	t.material = mat
+	_marker_paint = mat
 	_marker = MeshInstance3D.new()
 	_marker.mesh = t
 	_marker.visible = false
 	add_child(_marker)
 
-func _show_marker(at: Vector2, radius: float, time: float) -> void:
+func _show_marker(at: Vector2, radius: float, time: float, paint := AimGuide.FIRE) -> void:
+	_marker_paint.albedo_color = Color(paint, 0.9)
 	_marker.position = Vector3(at.x, 0.8, at.y)
 	_marker.visible = true
 	_marker.scale = Vector3(radius * 1.8, 1, radius * 1.8)
@@ -492,7 +512,7 @@ func _save_captain() -> void:
 		return
 	var f := FileAccess.open(SAVE, FileAccess.WRITE)
 	if f != null:
-		f.store_string(JSON.stringify({ ship = player.def.id, gold = player.gold, xp = player.xp, cargo = player.cargo }))
+		f.store_string(JSON.stringify({ ship = player.def.id, gold = player.gold, xp = player.xp, cargo = player.cargo, barrels = player.barrels }))
 
 func _load_captain() -> void:
 	for a in OS.get_cmdline_user_args():
@@ -505,6 +525,11 @@ func _load_captain() -> void:
 		player.setup(d.ship)
 		player.gold = int(d.get("gold", 0))
 		player.xp = int(d.get("xp", 0))
+		var order: Array = d.get("barrels", []) if d.get("barrels") is Array else []
+		for i in mini(order.size(), SimWorld.BARRELS.size()):
+			var kind := int(order[i])
+			if kind >= 0 and kind < SimWorld.BARRELS.size():
+				sim.carry(player, i, kind)
 		for g: String in WorldMap.GOODS:
 			var n := int((d.get("cargo", {}) as Dictionary).get(g, 0))
 			if n > 0: player.cargo[g] = n

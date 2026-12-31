@@ -14,6 +14,13 @@ const RED := Color(0.90, 0.33, 0.25)
 const GREEN := Color(0.45, 0.78, 0.45)
 const ABILITY_NAMES := { press_sail = "Press Sail", rapid_fire = "Rapid Fire", repair_crew = "Repair Crew", brace = "Brace", mortar = "Mortar" }
 
+const BARREL_SHORT: Array[String] = ["Blast", "Fire", "Repair", "Fog"]
+const BARREL_ABOUT: Array[String] = [
+	"Blows up where it lands: heavy damage, shoves ships and clears fog.",
+	"Burning patch that drifts downwind. Hurts everyone, you too.",
+	"Patch that mends you and your friends while inside, and puts out fire.",
+	"Nobody can aim into it, out of it or through it, except from close by."]
+
 var game: Node3D
 var _map_tex: ImageTexture
 var _toasts: Array[Dictionary] = []
@@ -25,6 +32,7 @@ var _menu: Control
 var _full: CheckButton
 var _admin: Control
 var _purse: Label
+var _throws: Array[Button] = [] ## touch buttons of the barrel slots
 
 func setup(g: Node3D) -> void:
 	game = g
@@ -36,7 +44,7 @@ func setup(g: Node3D) -> void:
 	_prompt.visible = false
 	_prompt.focus_mode = Control.FOCUS_NONE
 	add_child(_prompt)
-	_prompt.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 170)
+	_prompt.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 206)
 	_panel = PanelContainer.new()
 	_panel.visible = false
 	_panel.custom_minimum_size = Vector2(900, 0)
@@ -82,6 +90,9 @@ func _process(delta: float) -> void:
 		_panel.visible = false
 	if port_open():
 		_panel.position = (size - _panel.size) * 0.5
+	for i in _throws.size():
+		_throws[i].visible = i < game.player.slots
+		_throws[i].text = BARREL_SHORT[game.player.barrels[i]]
 	queue_redraw()
 
 # --- Drawing ----------------------------------------------------------------
@@ -173,13 +184,14 @@ func _wind_rose(c: Vector2, r: float) -> void:
 
 func _gunnery(c: Vector2) -> void:
 	var p: ShipState = game.player
-	_card(Rect2(c - Vector2(300, 82), Vector2(600, 138)))
+	_card(Rect2(c - Vector2(300, 118), Vector2(600, 174)))
 	_text(c + Vector2(0, -54), "Guns free  [Q]" if p.in_guns_free else "Holding fire  [Q]", 17, PAPER if p.in_guns_free else RED.lightened(0.25), BOLD, 0.5)
-	for i in SimWorld.BARRELS.size():
-		var b: Dictionary = SimWorld.BARRELS[i]
-		var at := c + Vector2(-194 if i == 0 else 194, -54)
-		var wait := p.barrel_cd[i]
-		var held: bool = game.aiming_barrel == i
+	var carried := p.carried()
+	for i in carried.size():
+		var b: Dictionary = SimWorld.BARRELS[carried[i]]
+		var at := c + Vector2((i - (carried.size() - 1) * 0.5) * 194.0, -92)
+		var wait := p.barrel_cd[carried[i]]
+		var held: bool = game.aiming_barrel == carried[i]
 		_text(at, "%s barrel  %s" % [b.name, "[%d]" % (i + 1) if wait <= 0.0 else "%.0fs" % ceilf(wait)], 17, PAPER if held else (GOLD if wait <= 0.0 else DIM), BOLD, 0.5)
 		_bar(Rect2(at + Vector2(-88, 8), Vector2(176, 5)), 1.0 - wait / float(b.cd), GOLD if wait <= 0.0 else Color(0.70, 0.56, 0.32))
 	for side in 2:
@@ -226,7 +238,7 @@ func _minimap(r: Rect2) -> void:
 		draw_circle(c + d.clamp(-lim, lim), 3.0 if off else 5.0, Color(GOLD, 0.6 if off else 1.0))
 	for s: ShipState in game.sim.ships.values():
 		var d := (s.pos - p.pos) * k
-		if s == p or not s.alive or absf(d.x) > r.size.x * 0.5 - 4 or absf(d.y) > r.size.y * 0.5 - 4:
+		if s == p or not s.alive or p.hostile_to(s) and not game.sim.can_see(p, s) or absf(d.x) > r.size.x * 0.5 - 4 or absf(d.y) > r.size.y * 0.5 - 4:
 			continue
 		draw_circle(c + d, 3.5, RED if p.hostile_to(s) else Color(0.70, 0.90, 0.75))
 	var h := p.forward()
@@ -241,6 +253,8 @@ func _ship_tags() -> void:
 		var s: ShipState = game.views[id].state
 		if s == game.player or not s.alive or s.pos.distance_to(game.player.pos) > 240.0:
 			continue
+		if game.player.hostile_to(s) and not game.sim.can_see(game.player, s):
+			continue # lost in fog
 		var at: Vector3 = game.views[id].position + Vector3(0, game.views[id].model.mast_height + 4.0, 0)
 		if cam.is_position_behind(at):
 			continue
@@ -408,6 +422,21 @@ func _fill_port() -> void:
 		_button(grid, "Sell 5", p.cargo.get(g, 0) > 0, func() -> void: sim.trade(p, g, -5))
 		_button(grid, "Sell all", p.cargo.get(g, 0) > 0, func() -> void: sim.trade(p, g, -9999))
 
+	_label(_body, "Barrels", 23, GOLD)
+	var racks := GridContainer.new()
+	racks.columns = SimWorld.BARRELS.size() + 1
+	racks.add_theme_constant_override("h_separation", 12)
+	_body.add_child(racks)
+	for slot in p.slots:
+		_label(racks, "Key %d" % (slot + 1), 20, PAPER, true)
+		for kind in SimWorld.BARRELS.size():
+			var here := p.barrels[slot] == kind
+			var b := _button(racks, ("✓  " if here else "") + str(SimWorld.BARRELS[kind].name), not here, func() -> void: sim.pick_barrel(p, slot, kind))
+			b.tooltip_text = BARREL_ABOUT[kind]
+			if here: b.add_theme_color_override("font_disabled_color", GOLD)
+	if p.slots < 3:
+		_label(_body, "Ships of tier %d carry one more kind." % (3 if p.slots == 1 else 5), 18, DIM)
+
 	_label(_body, "Shipyard", 23, GOLD)
 	var ships := GridContainer.new()
 	ships.columns = 4
@@ -434,7 +463,7 @@ func _label(to: Control, text: String, px: int, col: Color, grow := false) -> vo
 	if grow: l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	to.add_child(l)
 
-func _button(to: Control, text: String, on: bool, action: Callable, refresh := true) -> void:
+func _button(to: Control, text: String, on: bool, action: Callable, refresh := true) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.disabled = not on
@@ -443,6 +472,7 @@ func _button(to: Control, text: String, on: bool, action: Callable, refresh := t
 		action.call()
 		if refresh: _fill_port())
 	to.add_child(b)
+	return b
 
 func _make_theme() -> Theme:
 	var t := Theme.new()
@@ -473,7 +503,7 @@ func _make_theme() -> Theme:
 # --- Touch ------------------------------------------------------------------
 
 func _touch_controls() -> void:
-	var add := func(text: String, at: Vector2, preset: int, down: Callable, up := Callable()) -> void:
+	var add := func(text: String, at: Vector2, preset: int, down: Callable, up := Callable()) -> Button:
 		var b := Button.new()
 		b.text = text
 		b.focus_mode = Control.FOCUS_NONE
@@ -483,6 +513,7 @@ func _touch_controls() -> void:
 		add_child(b)
 		b.set_anchors_preset(preset)
 		b.position = at + (Vector2(0, size.y) if preset == Control.PRESET_BOTTOM_LEFT else size)
+		return b
 	var bl := Control.PRESET_BOTTOM_LEFT
 	var br := Control.PRESET_BOTTOM_RIGHT
 	add.call("◄", Vector2(24, -124), bl, func() -> void: game.steer = -1.0, func() -> void: game.steer = 0.0)
@@ -492,6 +523,6 @@ func _touch_controls() -> void:
 	add.call("Ability", Vector2(-260, -124), br, func() -> void: game.ability = true, func() -> void: game.ability = false)
 	add.call("Ammo", Vector2(-136, -228), br, func() -> void: game.toggle_ammo())
 	add.call("Guns", Vector2(-136, -124), br, func() -> void: game.toggle_guns())
-	add.call("Blast", Vector2(-384, -124), br, func() -> void: game.throw_barrel(0))
-	add.call("Fire", Vector2(-384, -228), br, func() -> void: game.throw_barrel(1))
+	for i in 3:
+		_throws.append(add.call("", Vector2(-384, -124 - i * 104), br, func() -> void: game.throw_slot(i)))
 	add.call("Menu", Vector2(-260, -228), br, toggle_menu)

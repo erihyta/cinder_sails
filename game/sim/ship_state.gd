@@ -28,7 +28,7 @@ var in_fire_starboard := false
 var in_ability := false
 var in_guns_free := false ## guns fire by themselves at whatever comes into range and arc
 var in_aim := Vector2.INF ## world point for the mortar, or INF to let the gunners choose
-var in_barrel := -1 ## barrel to throw now, an index into SimWorld.BARRELS
+var in_barrel := -1 ## barrel to throw now, an index into SimWorld.BARRELS; must be one of `carried`
 var in_throw := Vector2.INF ## where to, or INF to let the crew choose
 var in_ammo := Ammo.ROUND
 var in_target := 0 ## ship the captain picked for auto-aim, or 0
@@ -39,7 +39,10 @@ var sail_hp := 1.0 ## 0..1
 var gun_clock := 0.0 ## seconds of loading done; runs double under Rapid Fire
 var ready_at: Array = [[], []] ## per side (0 port, 1 starboard), per gun stern to bow: gun_clock when loaded
 var ability_cd := 0.0
-var barrel_cd: Array[float] = [0.0, 0.0] ## per entry of SimWorld.BARRELS
+var barrels: Array[int] = [0, 1, 2, 3] ## every kind in the captain's order; the first `slots` are aboard
+var slots := 0
+var barrel_cd: Array[float] = [0.0, 0.0, 0.0, 0.0] ## per entry of SimWorld.BARRELS
+var mending := false ## lies in a friendly repair patch
 var burn := 0.0 ## seconds the ship still burns
 var burn_rate := 0.0 ## hull lost a second meanwhile
 var burn_by := 0
@@ -61,6 +64,8 @@ var ai_goal := Vector2.INF
 var ai_target := 0
 var ai_think := 0.0
 var ai_side := 1.0
+var ai_seen := Vector2.ZERO ## where the target was last in sight
+var ai_lost := 0.0 ## seconds since then
 
 func setup(ship_id: String) -> void:
 	def = ShipCatalog.by_id(ship_id)
@@ -72,11 +77,23 @@ func setup(ship_id: String) -> void:
 		guns.resize(int(def.guns))
 		guns.fill(0.0)
 	ability_cd = 0.0
+	slots = slots_for_tier(def.tier)
 	barrel_cd.fill(0.0)
+	mending = false
 	burn = 0.0
 	ability_time = 0.0
 	alive = true
 	dead_time = 0.0
+
+static func slots_for_tier(tier: int) -> int:
+	return 1 + int(tier >= 3) + int(tier >= 5)
+
+## The kinds of barrel aboard, by slot.
+func carried() -> Array[int]:
+	return barrels.slice(0, slots)
+
+func carries(kind: int) -> bool:
+	return barrels.find(kind) < slots
 
 func forward() -> Vector2:
 	return Vector2.from_angle(heading)

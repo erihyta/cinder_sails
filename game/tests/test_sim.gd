@@ -159,6 +159,7 @@ func _init() -> void:
 	s = w.add_ship("wayfarer", ShipState.Faction.PLAYER, Vector2.ZERO, 0.0, false)
 	t = w.add_ship("wayfarer", ShipState.Faction.PIRATE, Vector2(-40, 0), 0.0, false)
 	var pal := w.add_ship("wayfarer", ShipState.Faction.MERCHANT, Vector2(-40, 7), 0.0, false)
+	s.slots = 4
 	s.in_barrel = 0
 	w.step()
 	check(s.barrel_cd[0] > 13.0, "a barrel can be thrown astern without aiming")
@@ -199,6 +200,108 @@ func _init() -> void:
 	run(w, 12.0)
 	check(t.hp == float(t.def.hp) and t.pos.x > 100.0, "AI steers round fire (now at %.0f, %.0f)" % [t.pos.x, t.pos.y])
 
+	# Slots.
+	check([1, 2, 3, 4, 5, 7].map(ShipState.slots_for_tier) == [1, 1, 2, 2, 3, 3], "barrel slots by tier")
+	w = SimWorld.new()
+	w.map.heights.fill(-10.0)
+	s = w.add_ship("wayfarer", ShipState.Faction.PLAYER, Vector2.ZERO, 0.0, false)
+	s.in_barrel = SimWorld.Barrel.FOG
+	run(w, 1.0)
+	check(w.zones.is_empty() and s.barrel_cd[SimWorld.Barrel.FOG] == 0.0, "a barrel that is not aboard cannot be thrown")
+	check(not w.pick_barrel(s, 0, SimWorld.Barrel.FOG), "barrels are chosen in port only")
+	s.pos = w.map.ports[0].pos
+	check(w.pick_barrel(s, 0, SimWorld.Barrel.FOG) and s.carried() == [3] and not w.pick_barrel(s, 1, 0), "choosing works in port, for slots the ship has")
+	s.setup("valiant")
+	check(s.slots == 2 and s.carried() == [3, 1], "a bigger ship keeps the choice and adds a slot")
+
+	# Repair: mends friends inside, puts out burning ships and patches.
+	w = SimWorld.new()
+	w.map.heights.fill(-10.0)
+	s = w.add_ship("valiant", ShipState.Faction.PLAYER, Vector2.ZERO, 0.0, false)
+	pal = w.add_ship("wayfarer", ShipState.Faction.MERCHANT, Vector2(0, 9), 0.0, false)
+	t = w.add_ship("wayfarer", ShipState.Faction.PIRATE, Vector2(0, -9), 0.0, false)
+	for o: ShipState in [s, pal, t]:
+		o.hp = float(o.def.hp) * 0.5; o.since_hit = 0.0
+	s.slots = 4; s.burn = 60.0; s.burn_rate = 1.0; s.in_guns_free = false
+	s.in_barrel = SimWorld.Barrel.REPAIR
+	run(w, 1.0)
+	s.in_barrel = -1
+	check(w.zones.size() == 1 and s.mending and s.burn == 0.0, "a repair barrel lands on your own ship and puts out the fire aboard")
+	w.zones.append({ id = 9998, kind = "fire", owner = t.id, pirate = true, pos = Vector2(20, 0), prev = Vector2(20, 0), radius = 11.0, left = 8.0, power = 5.0 })
+	run(w, 2.0)
+	check(w.zones.size() == 1, "and a burning patch it touches")
+	run(w, 5.0)
+	check(s.hp > float(s.def.hp) * 0.70 and s.hp < float(s.def.hp) * 0.78 and pal.hp > float(pal.def.hp) * 0.70, "mends about a quarter of the hull (%.0f%%, friend %.0f%%)" % [s.hp / float(s.def.hp) * 100.0, pal.hp / float(pal.def.hp) * 100.0])
+	check(t.hp < float(t.def.hp) * 0.51 and not s.mending, "not an enemy's, and it ends")
+
+	# Fog: hides both ways.
+	w = SimWorld.new()
+	w.map.heights.fill(-10.0)
+	s = w.add_ship("wayfarer", ShipState.Faction.PLAYER, Vector2.ZERO, 0.0, false)
+	t = w.add_ship("wayfarer", ShipState.Faction.PIRATE, Vector2(0, 55), 0.0, false)
+	s.in_guns_free = true; s.in_target = t.id; s.slots = 4
+	var bank := func(at: Vector2) -> Dictionary:
+		var z := { id = 9997, kind = "fog", owner = s.id, pirate = false, pos = at, prev = at, radius = 22.0, left = 10.0, power = 0.0 }
+		w.zones = [z]
+		return z
+	bank.call(Vector2(0, 28))
+	run(w, 1.0)
+	check(not w.can_see(s, t) and not w.can_see(t, s) and s.loaded(1.0) == 4 and w.nearest_enemy(s, 200.0) == null, "no shots, no aim through fog")
+	bank.call(t.pos)
+	check(not w.can_see(s, t), "nor into it")
+	bank.call(Vector2(0, -60))
+	check(w.can_see(s, t), "fog elsewhere hides nobody")
+	bank.call(Vector2(0, 10)); t.pos = Vector2(0, 18)
+	check(w.can_see(s, t), "close by, ships see each other in fog")
+	t.pos = Vector2(0, 55)
+	var mist: Dictionary = bank.call(Vector2(0, 28))
+	s.in_barrel = SimWorld.Barrel.EXPLOSIVE; s.in_throw = Vector2(0, 28); s.in_guns_free = false
+	run(w, 2.5)
+	check(w.zones.is_empty(), "an explosion blows fog away")
+	s.in_barrel = -1
+	mist = bank.call(Vector2(0, 28))
+	w.zones.append({ id = 9996, kind = "fire", owner = s.id, pirate = false, pos = Vector2(0, 28), prev = Vector2.ZERO, radius = 11.0, left = 8.0, power = 5.0 })
+	run(w, 3.0)
+	check(w.zones.size() == 1 and w.zones[0].kind == "fire", "fire burns fog off")
+	mist = bank.call(Vector2(0, 28)); w.time = (PI * 0.5 + 1.9) / 0.0105
+	run(w, 4.0)
+	check(mist.left < 3.0, "a storm thins fog twice as fast")
+
+	# AI and barrels.
+	w = SimWorld.new()
+	w.map.heights.fill(-10.0)
+	s = w.add_ship("wayfarer", ShipState.Faction.PLAYER, Vector2.ZERO, 0.0, false)
+	t = w.add_ship("wayfarer", ShipState.Faction.PIRATE, Vector2(-90, 0), 0.0, true)
+	run(w, 2.0)
+	check(t.ai_target == s.id, "a pirate picks up the chase")
+	w.zones = [{ id = 9995, kind = "fog", owner = s.id, pirate = false, pos = Vector2(0, 0), prev = Vector2.ZERO, radius = 22.0, left = 60.0, power = 0.0 }]
+	w.step()
+	var last := t.ai_seen
+	s.pos = Vector2(150, 90); s.since_hit = -99.0; w.zones[0].left = 30.0 # slipped away, and not into port
+	w.zones[0].pos = Vector2(75, 45); w.zones[0].radius = 60.0
+	var closest := 999.0
+	for i in 450:
+		w.step(); closest = minf(closest, t.pos.distance_to(last))
+	check(t.ai_target == 0 and closest < 40.0, "it loses you in fog, looks where you were and gives up (%.0f m)" % closest)
+	w = SimWorld.new()
+	w.map.heights.fill(-10.0)
+	var threw := {}
+	for kind in 4:
+		var trader := kind == SimWorld.Barrel.FOG
+		var spot := Vector2(-500 + kind * 330.0, 0)
+		var npc := w.add_ship("resolve", ShipState.Faction.MERCHANT if trader else ShipState.Faction.PIRATE, spot, 0.0, true)
+		w.carry(npc, 0, kind); npc.slots = 1
+		var prey := w.add_ship("bulwark", ShipState.Faction.PIRATE if trader else ShipState.Faction.PLAYER, spot + Vector2(0, 45), 0.0, false)
+		if kind == SimWorld.Barrel.REPAIR: npc.hp = float(npc.def.hp) * 0.4
+		threw[npc.id] = 0
+		prey.hp = 1e6
+	for i in 600:
+		w.step()
+		for e in w.events:
+			if e.type == "throw": threw[e.ship] += 1
+		w.events.clear()
+	check(threw.values().min() >= 1, "NPCs throw all four kinds when it fits %s" % [threw.values()])
+
 	# Port side, and the mortar.
 	w = SimWorld.new()
 	s = w.add_ship("wayfarer", ShipState.Faction.PLAYER, open_water(w), 0.0, false)
@@ -223,15 +326,17 @@ func _init() -> void:
 	w.populate()
 	var fights := 0
 	var aground := 0
+	var thrown := 0
 	for i in 9000:
 		w.step()
 		for e in w.events:
 			if e.type == "cannon": fights += 1
 			if e.type == "ground": aground += 1
+			if e.type == "throw": thrown += 1
 		w.events.clear()
 	var bad := false
 	for o: ShipState in w.ships.values():
 		bad = bad or not o.pos.is_finite() or absf(o.pos.x) > 800.0 or absf(o.pos.y) > 800.0
-	check(not bad and w.ships.size() >= 15, "5 min soak: %d ships, %d shots, %d groundings" % [w.ships.size(), fights, aground])
+	check(not bad and w.ships.size() >= 15, "5 min soak: %d ships, %d shots, %d barrels, %d groundings" % [w.ships.size(), fights, thrown, aground])
 	print("%d failed" % fails)
 	quit(1 if fails else 0)

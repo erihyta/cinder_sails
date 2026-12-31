@@ -22,18 +22,24 @@ const MERCHANTS := 7
 const ABILITY_TIME := { press_sail = 6.0, rapid_fire = 8.0, repair_crew = 8.0, brace = 6.0, mortar = 0.0 }
 const ABILITY_CD := { press_sail = 22.0, rapid_fire = 28.0, repair_crew = 40.0, brace = 26.0, mortar = 9.0 }
 
-## Thrown in any direction. power = damage in broadsides of the thrower (fire: a second,
-## as a share of what the guns of one side can do), life = seconds a patch stays.
+## Thrown in any direction. life = seconds a patch stays. power = damage in broadsides of
+## the thrower (fire: a second, as a share of what the guns of one side can do; repair:
+## share of the hull mended a second). own = a throw without aim lands on the thrower.
 const BARRELS: Array[Dictionary] = [
-	{ id = "explosive", name = "Explosive", radius = 9.0, cd = 14.0, power = 1.5, life = 0.0 },
-	{ id = "fire", name = "Fire", radius = 11.0, cd = 18.0, power = 0.9, life = 8.0 },
+	{ id = "explosive", name = "Explosive", radius = 9.0, cd = 14.0, power = 1.5, life = 0.0, own = false },
+	{ id = "fire", name = "Fire", radius = 11.0, cd = 18.0, power = 0.9, life = 8.0, own = false },
+	{ id = "repair", name = "Repair", radius = 12.0, cd = 25.0, power = 0.04, life = 6.0, own = true },
+	{ id = "fog", name = "Fog", radius = 22.0, cd = 25.0, power = 0.0, life = 10.0, own = true },
 ]
+enum Barrel { EXPLOSIVE, FIRE, REPAIR, FOG }
 const THROW_RANGE := 60.0
 const THROW_MIN := 8.0
 const THROW_SPEED := 45.0
+const THROW_TIME := 0.5 ## seconds, the shortest flight
 const SHOVE := 9.0 ## m/s an explosion gives a tier 1 ship at its middle
 const BURN_AFTER := 3.0 ## seconds a ship burns on after leaving the fire
-const DRIFT := 1.3 ## m/s a patch moves downwind
+const DRIFT := 1.3 ## m/s fire and fog move downwind
+const SEE_CLOSE := 15.0 ## metres of water between two ships at which fog no longer hides them
 
 var map: WorldMap
 var rng := RandomNumberGenerator.new()
@@ -45,7 +51,7 @@ var storm := 0.0 ## 0 fair .. 1 full storm
 var ships := {} ## id -> ShipState
 var shots: Array[Dictionary] = []
 var crates: Array[Dictionary] = []
-var zones: Array[Dictionary] = [] ## patches on the water: {id, kind, owner, pos, prev, radius, left, power}
+var zones: Array[Dictionary] = [] ## patches on the water: {id, kind, owner, pirate, pos, prev, radius, left, power}
 var events: Array[Dictionary] = []
 var _queue: Array[Dictionary] = [] ## guns of a rolling broadside still to go off
 var _next_id := 1
@@ -65,6 +71,8 @@ func add_ship(ship_id: String, faction: ShipState.Faction, pos: Vector2, heading
 	s.heading = heading
 	s.prev_heading = heading
 	s.ai = ai
+	if ai:
+		s.slots = 0 # _spawn_npc hands out barrels
 	ships[s.id] = s
 	events.append({ type = "spawn", ship = s.id })
 	return s
@@ -97,6 +105,12 @@ func _spawn_npc(faction: ShipState.Faction) -> void:
 			pick = [ShipCatalog.by_id("harvest")]
 		var s := add_ship(pick[rng.randi_range(0, pick.size() - 1)].id, faction, p, rng.randf() * TAU)
 		s.ai_side = 1.0 if rng.randf() < 0.5 else -1.0
+		if faction == ShipState.Faction.MERCHANT:
+			carry(s, 0, Barrel.FOG)
+			s.slots = 1
+		elif tier > 1 and rng.randf() < 0.6:
+			carry(s, 0, [Barrel.EXPLOSIVE, Barrel.FIRE, Barrel.REPAIR][rng.randi_range(0, 2)])
+			s.slots = 1
 		return
 
 func in_safe_water(s: ShipState) -> bool:
@@ -226,7 +240,7 @@ func _timers(s: ShipState, dt: float) -> void:
 	s.since_hit += dt
 	for i in BARRELS.size():
 		s.barrel_cd[i] = maxf(0.0, s.barrel_cd[i] - dt)
-	if s.in_barrel >= 0 and s.barrel_cd[s.in_barrel] <= 0.0:
+	if s.in_barrel >= 0 and s.carries(s.in_barrel) and s.barrel_cd[s.in_barrel] <= 0.0:
 		_throw(s, s.in_barrel)
 	if s.ability_time > 0.0:
 		s.ability_time = maxf(0.0, s.ability_time - dt)
@@ -291,7 +305,7 @@ func gun_place(s: ShipState, gun: int) -> float:
 	return (gun + 0.5) / float(s.def.guns) - 0.5
 
 ## The enemy this side would shoot at by itself: the one the captain picked
-## if it is in range and arc, otherwise the nearest that is.
+## if it is in range, arc and sight, otherwise the nearest that is.
 func auto_target(s: ShipState, side: float) -> ShipState:
 	var beam := s.starboard() * side
 	var best := float(s.def.range)
@@ -300,7 +314,7 @@ func auto_target(s: ShipState, side: float) -> ShipState:
 		if o.alive and s.hostile_to(o):
 			var to := o.pos - s.pos
 			var dist := to.length()
-			if dist > float(s.def.range) or absf(beam.angle_to(to)) >= TRAVERSE:
+			if dist > float(s.def.range) or absf(beam.angle_to(to)) >= TRAVERSE or not can_see(s, o):
 				continue
 			if o.id == s.in_target:
 				return o
@@ -345,7 +359,7 @@ func _fire_queue(dt: float) -> void:
 		var beam: Vector2 = s.starboard() * float(q.side)
 		var from := _muzzle(s, q.side, q.along)
 		var target: ShipState = ships.get(q.target)
-		if target != null and target.alive and not s.ai:
+		if target != null and target.alive and not s.ai and can_see(s, target):
 			q.aim = auto_aim(s, target) # each gun of the roll is laid as it fires
 		elif target == null and s.in_aim != Vector2.INF and (s.in_fire_starboard if q.side > 0.0 else s.in_fire_port):
 			q.aim = s.in_aim # fire at will follows the cursor
@@ -387,38 +401,48 @@ func _within(s: ShipState, aim: Vector2, near: float, far: float) -> Vector2:
 func throw_range(s: ShipState) -> float:
 	return s.def.mortar.range if s.def.ability == "mortar" else THROW_RANGE
 
-## Where a barrel comes down for this aim. INF asks the crew: they lead the picked ship,
-## or else the nearest enemy. INF back when there is nobody in reach.
-func throw_landing(s: ShipState, aim: Vector2) -> Vector2:
+func throw_time(dist: float) -> float:
+	return maxf(dist / THROW_SPEED, THROW_TIME)
+
+## Where a barrel comes down for this aim. INF asks the crew: repairs and fog go just
+## ahead of the own bow, the others lead the picked ship, or else the nearest enemy.
+## INF back when there is nobody in reach.
+func throw_landing(s: ShipState, kind: int, aim: Vector2) -> Vector2:
 	var far := throw_range(s)
+	if BARRELS[kind].own:
+		return _within(s, s.pos + s.vel * 1.2 if aim == Vector2.INF else aim, 1.0, far)
 	if aim == Vector2.INF:
 		var t: ShipState = ships.get(s.in_target)
-		if t == null or not t.alive or t.pos.distance_to(s.pos) > far:
+		if t == null or not t.alive or t.pos.distance_to(s.pos) > far or not can_see(s, t):
 			t = nearest_enemy(s, far)
 		if t == null:
 			return Vector2.INF
-		aim = t.pos + t.vel * (t.pos.distance_to(s.pos) / THROW_SPEED)
+		aim = t.pos + t.vel * throw_time(t.pos.distance_to(s.pos))
 	return _within(s, aim, THROW_MIN, far)
 
 func _throw(s: ShipState, kind: int) -> void:
-	var at := throw_landing(s, s.in_throw)
+	var at := throw_landing(s, kind, s.in_throw)
 	if at == Vector2.INF:
 		return
 	var b := BARRELS[kind]
 	var broadside: float = float(s.def.ball) * int(s.def.guns)
-	var power: float = b.power * (broadside / float(s.def.reload) if b.life > 0.0 else broadside)
+	var power: float = b.power
+	match kind:
+		Barrel.EXPLOSIVE: power *= broadside
+		Barrel.FIRE: power *= broadside / float(s.def.reload)
 	var dist := at.distance_to(s.pos)
+	var flight := throw_time(dist)
 	s.barrel_cd[kind] = b.cd
-	_shoot(s, s.pos, (at - s.pos).normalized(), dist, THROW_SPEED, 3.0, dist * 0.32, power, b.radius, ShipState.Ammo.ROUND)
+	_shoot(s, s.pos, (at - s.pos).normalized(), dist, dist / flight, 3.0, maxf(dist * 0.32, 4.0), power, b.radius, ShipState.Ammo.ROUND)
 	shots[-1].barrel = kind
-	events.append({ type = "throw", ship = s.id, pos = s.pos, target = at, time = dist / THROW_SPEED, radius = b.radius, barrel = kind })
+	events.append({ type = "throw", ship = s.id, pos = s.pos, target = at, time = flight, radius = b.radius, barrel = kind })
 
 func nearest_enemy(s: ShipState, within: float) -> ShipState:
 	var best: ShipState = null
 	for o: ShipState in ships.values():
 		if o.alive and s.hostile_to(o):
 			var d := o.pos.distance_to(s.pos)
-			if d < within:
+			if d < within and can_see(s, o):
 				within = d
 				best = o
 	return best
@@ -499,6 +523,9 @@ func _ball_hit(at: Vector2, h: float, shooter: ShipState, near: Array[ShipState]
 
 func _blast(b: Dictionary) -> void:
 	events.append({ type = "blast", pos = b.pos, radius = b.radius, water = map.height_at(b.pos) < 0.0 })
+	for z in zones: # an explosion blows fog away
+		if z.kind == "fog" and (z.pos as Vector2).distance_to(b.pos) < float(z.radius) + float(b.radius):
+			z.left = minf(z.left, 0.8)
 	var shooter: ShipState = ships.get(b.owner)
 	for s: ShipState in ships.values():
 		if not s.alive or shooter == null or not shooter.hostile_to(s):
@@ -520,34 +547,69 @@ func _shove(s: ShipState, from: Vector2, how: float) -> void:
 func _light(b: Dictionary) -> void:
 	var kind: String = BARRELS[b.barrel].id
 	events.append({ type = "light", kind = kind, pos = b.pos })
-	if map.height_at(b.pos) < 0.0:
-		zones.append({ id = _next_id, kind = kind, owner = b.owner, pos = b.pos, prev = b.pos, radius = b.radius, left = BARRELS[b.barrel].life, power = b.dmg })
+	var thrower: ShipState = ships.get(b.owner)
+	if map.height_at(b.pos) < 0.0 and thrower != null:
+		zones.append({ id = _next_id, kind = kind, owner = b.owner, pirate = thrower.faction == ShipState.Faction.PIRATE, pos = b.pos, prev = b.pos, radius = b.radius, left = BARRELS[b.barrel].life, power = b.dmg })
 		_next_id += 1
 
 ## Whether any part of the hull is in the patch.
 func _touches(s: ShipState, z: Dictionary) -> bool:
+	if s.pos.distance_to(z.pos) > float(z.radius) + float(s.def.length):
+		return false
 	var half: Vector2 = s.forward() * float(s.def.length) * 0.45
 	var near := Geometry2D.get_closest_point_to_segment(z.pos, s.pos - half, s.pos + half)
 	return near.distance_to(z.pos) < float(z.radius) + float(s.def.beam) * 0.4
 
+## Patches act on each other: repair puts fire out, fire burns fog off, a storm thins fog.
+## (Explosions blow fog away in _blast.) Nothing else.
+func _mix_zones(dt: float) -> void:
+	for z in zones:
+		if z.kind == "fog":
+			z.left -= storm * dt
+		for o in zones:
+			var melts: bool = z.kind == "fire" and o.kind == "repair" or z.kind == "fog" and o.kind == "fire"
+			if melts and (z.pos as Vector2).distance_to(o.pos) < float(z.radius) + float(o.radius):
+				z.left -= 4.0 * dt
+
 func _zones(dt: float) -> void:
+	_mix_zones(dt)
 	for i in range(zones.size() - 1, -1, -1):
 		var z := zones[i]
 		z.left -= dt
 		z.prev = z.pos
-		z.pos += Vector2.from_angle(wind_to) * wind_strength * DRIFT * dt
-		if z.left <= 0.0 or map.height_at(z.pos) > 0.0:
+		if z.kind != "repair":
+			z.pos += Vector2.from_angle(wind_to) * wind_strength * DRIFT * dt
+		if z.left <= 0.0 or z.kind == "fire" and map.height_at(z.pos) > 0.0:
 			zones.remove_at(i)
+	for s: ShipState in ships.values():
+		s.mending = false
+		if not s.alive:
 			continue
-		for s: ShipState in ships.values():
-			if s.alive and _touches(s, z): # fire knows no friends, not even who threw it
+		var mend := 0.0
+		for z in zones:
+			if z.kind == "fog" or not _touches(s, z):
+				continue
+			if z.kind == "fire": # knows no friends, not even who threw it
 				s.burn = BURN_AFTER
 				s.burn_rate = z.power
 				s.burn_by = z.owner
-	for s: ShipState in ships.values():
-		if s.alive and s.burn > 0.0:
+			elif z.pirate == (s.faction == ShipState.Faction.PIRATE):
+				mend = maxf(mend, z.power) # two patches mend no faster than one
+		if mend > 0.0:
+			s.mending = true
+			s.burn = 0.0
+			s.hp = minf(s.def.hp, s.hp + float(s.def.hp) * mend * dt)
+		if s.burn > 0.0:
 			s.burn -= dt
 			_damage(s, s.burn_rate * dt, 0.03 * dt, s.burn_by, true)
+
+## Whether one ship can make out another. Fog hides whatever is in it or behind it, both
+## ways, except from close by.
+func can_see(a: ShipState, b: ShipState) -> bool:
+	for z in zones:
+		if z.kind == "fog" and Geometry2D.get_closest_point_to_segment(z.pos, a.pos, b.pos).distance_to(z.pos) < float(z.radius):
+			return a.pos.distance_to(b.pos) - (float(a.def.length) + float(b.def.length)) * 0.25 < SEE_CLOSE
+	return true
 
 ## Whether sailing straight between two points means crossing a fire. A fire the ship is
 ## already in does not count: straight on is as good a way out as any.
@@ -652,6 +714,19 @@ func repair(s: ShipState) -> bool:
 	s.gold -= cost
 	s.hp = s.def.hp
 	s.sail_hp = 1.0
+	return true
+
+## Puts a kind of barrel in a slot. What was there takes the other's place, so no kind is
+## aboard twice. Each kind keeps its own cooldown, so swapping gains nothing.
+func carry(s: ShipState, slot: int, kind: int) -> void:
+	var from := s.barrels.find(kind)
+	s.barrels[from] = s.barrels[slot]
+	s.barrels[slot] = kind
+
+func pick_barrel(s: ShipState, slot: int, kind: int) -> bool:
+	if port_in_reach(s).is_empty() or slot < 0 or slot >= s.slots or kind < 0 or kind >= BARRELS.size():
+		return false
+	carry(s, slot, kind)
 	return true
 
 func buy_ship(s: ShipState, ship_id: String) -> bool:

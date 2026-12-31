@@ -18,6 +18,7 @@ var _tilt: Node3D
 var _fire: Node3D
 var _smoke: Node3D
 var _burning: Node3D
+var _mending: Node3D
 var _foam: MeshInstance3D
 var _spray: GPUParticles3D
 var _lamp: OmniLight3D
@@ -54,11 +55,12 @@ func setup(s: ShipState, o: Ocean) -> void:
 func rebuild() -> void:
 	if model != null:
 		model.root.queue_free()
-	for fx: Node3D in [_fire, _smoke, _burning]:
+	for fx: Node3D in [_fire, _smoke, _burning, _mending]:
 		if fx != null: fx.queue_free()
 	_fire = null
 	_smoke = null
 	_burning = null
+	_mending = null
 	model = ShipBuilder.build(state.def, PAINT[state.faction])
 	_tilt.add_child(model.root)
 	_tilt.position = Vector3.ZERO
@@ -154,6 +156,12 @@ func _damage_fx(B: float) -> void:
 	elif not alight and _burning != null:
 		_burning.queue_free()
 		_burning = null
+	var mending := state.mending and state.alive
+	if mending and _mending == null:
+		_mending = Fx.attach(_tilt, "mend_loop", Vector3(0, deck, 0), 0.4 + B * 0.08)
+	elif not mending and _mending != null:
+		_mending.queue_free()
+		_mending = null
 	if (ratio > 0.6 or state.dead_time > 4.0):
 		for fx: Node3D in [_smoke, _fire]:
 			if fx != null: fx.queue_free()

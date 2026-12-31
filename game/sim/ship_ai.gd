@@ -3,40 +3,64 @@ extends RefCounted
 ## Writes a ship's inputs, exactly as a remote player would.
 
 const AGGRO := 190.0
+const GIVE_UP := 12.0 ## seconds without seeing the target
 
 static func think(s: ShipState, w: SimWorld, dt: float) -> void:
 	s.in_fire_port = false
 	s.in_fire_starboard = false
 	s.in_ability = false
+	s.in_barrel = -1
+	s.in_throw = Vector2.INF
 	s.ai_think -= dt
-	if s.ai_think <= 0.0:
+	var decide := s.ai_think <= 0.0
+	if decide:
 		s.ai_think = w.rng.randf_range(0.6, 1.1)
 		_pick_target(s, w)
 	var target: ShipState = w.ships.get(s.ai_target)
 	if target != null and (not target.alive or target.pos.distance_to(s.pos) > AGGRO * 1.5):
 		s.ai_target = 0
 		target = null
+	var seen := target != null and w.can_see(s, target)
+	if seen:
+		s.ai_seen = target.pos
+		s.ai_lost = 0.0
+	elif target != null:
+		s.ai_lost += dt
+		if s.ai_lost > GIVE_UP or s.faction == ShipState.Faction.PIRATE and s.pos.distance_to(s.ai_seen) < 14.0:
+			s.ai_target = 0
+			target = null
+	if decide and s.slots > 0:
+		_use_barrel(s, target if seen else null, w)
 	var want: Vector2
 	if target != null and s.faction == ShipState.Faction.PIRATE:
-		want = _fight(s, target)
+		if seen:
+			want = _fight(s, target)
+		else: # lost in fog: sail to where they were last seen
+			want = (s.ai_seen - s.pos).normalized()
+			s.in_sail = 2
 	elif target != null:
-		want = (s.pos - target.pos).normalized() # merchants run, shooting as they go
+		want = (s.pos - s.ai_seen).normalized() # merchants run, shooting as they go
 		s.in_sail = 3
-		_shoot(s, target)
+		if seen:
+			_shoot(s, target)
 	else:
 		if s.ai_goal == Vector2.INF or s.pos.distance_to(s.ai_goal) < 55.0:
 			s.ai_goal = _next_goal(s, w)
 		want = (s.ai_goal - s.pos).normalized()
 		s.in_sail = 2
+	if s.mending and s.hp < float(s.def.hp) * 0.9:
+		s.in_sail = 1 # stay in the patch
 	_steer(s, w, _avoid_land(s, w, want))
 
 static func _pick_target(s: ShipState, w: SimWorld) -> void:
 	var best := AGGRO if s.faction == ShipState.Faction.PIRATE else 100.0
-	s.ai_target = 0
+	var old: ShipState = w.ships.get(s.ai_target)
+	if old == null or not old.alive or w.in_safe_water(old) or w.can_see(s, old):
+		s.ai_target = 0 # otherwise it is hidden, and remembered
 	for o: ShipState in w.ships.values():
 		if o.alive and s.hostile_to(o) and not w.in_safe_water(o):
 			var d := s.pos.distance_to(o.pos)
-			if d < best:
+			if d < best and w.can_see(s, o):
 				best = d
 				s.ai_target = o.id
 
@@ -55,6 +79,33 @@ static func _fight(s: ShipState, t: ShipState) -> Vector2:
 		s.ai_side = signf(s.forward().cross(dir))
 	var tangent := dir.rotated(-PI / 2.0 * s.ai_side)
 	return (tangent + dir * clampf((dist - ideal) / ideal, -0.9, 0.9)).normalized()
+
+## NPCs carry one kind at most. They decide only now and then, and throw less exactly
+## than a player's crew.
+static func _use_barrel(s: ShipState, t: ShipState, w: SimWorld) -> void:
+	var kind := s.barrels[0]
+	if s.barrel_cd[kind] > 0.0:
+		return
+	if kind == SimWorld.Barrel.REPAIR:
+		if s.hp < float(s.def.hp) * 0.55:
+			s.in_barrel = kind
+		return
+	if t == null or w.rng.randf() > 0.4:
+		return
+	var dist := s.pos.distance_to(t.pos)
+	if kind == SimWorld.Barrel.FOG:
+		if dist < 70.0 or s.since_hit < 3.0:
+			s.in_barrel = kind
+		return
+	if dist > w.throw_range(s):
+		return
+	var at := t.pos + t.vel * w.throw_time(dist) * w.rng.randf_range(0.5, 1.2) + Vector2.from_angle(w.rng.randf() * TAU) * w.rng.randf() * 5.0
+	if kind == SimWorld.Barrel.FIRE: # not on the own side
+		for o: ShipState in w.ships.values():
+			if o.alive and not s.hostile_to(o) and o.pos.distance_to(at) < 14.0 + float(o.def.length) * 0.5:
+				return
+	s.in_barrel = kind
+	s.in_throw = at
 
 static func _shoot(s: ShipState, t: ShipState) -> void:
 	var to := t.pos - s.pos

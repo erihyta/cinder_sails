@@ -1,6 +1,6 @@
 # Plan: skills, ramming, gear and life outside fighting
 
-Status: step 1 is built (every ship carries both barrels; slots by tier and choosing them in port come with step 2, when there are four). The rest is a proposal. All numbers are starting points to tune by playing.
+Status: steps 1 and 2 are built (four barrels, slots by tier, chosen in port, used by AI). The rest is a proposal. All numbers are starting points to tune by playing.
 
 ## The idea in one paragraph
 

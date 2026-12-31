@@ -15,12 +15,12 @@ Open `game/project.godot` in Godot 4.8 and press F5.
 | A / D | steer |
 | (nothing) | your guns fire by themselves at enemies in range and beside the ship |
 | Q | hold fire / let the guns fire again |
-| 1 / 2 | throw an explosive / fire barrel in any direction: hold to aim, let go to throw, right click to call off; a tap lets the crew aim |
+| 1 / 2 / 3 | throw the barrel in that slot, in any direction: hold to aim, let go to throw, right click to call off. A tap throws at the enemy, or at your own ship for repair and fog. Ships have 1 slot, 2 from tier 3, 3 from tier 5 |
 | Hold E | show the range of your guns |
 | Shift | class ability (siege mortar: hold to see where it lands, release to fire) |
 | Left click a ship | your guns prefer it while it is in range and arc; click water to clear |
 | R | round shot / chain shot (chain tears sails) |
-| F | enter port: trade, repair, buy ships |
+| F | enter port: trade, repair, choose barrels (explosive, fire, repair, fog), buy ships |
 | Right-drag, Left / Right arrows (or Z / C) | turn and tilt the camera |
 | Wheel | zoom |
 | Esc | settings (fullscreen), save and quit; the game pauses |
