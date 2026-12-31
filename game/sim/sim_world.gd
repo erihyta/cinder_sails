@@ -71,9 +71,9 @@ func _spawn_npc(faction: ShipState.Faction) -> void:
 			continue
 		# Waters get rougher away from the middle of the map.
 		var danger := clampf(p.length() / 620.0 + rng.randf_range(-0.25, 0.2), 0.0, 1.0)
-		var rate := 7 if danger < 0.5 else (6 if danger < 0.88 else 5)
+		var tier := 1 if danger < 0.5 else (2 if danger < 0.88 else 3)
 		var pick: Array[Dictionary] = ShipCatalog.playable().filter(func(d: Dictionary) -> bool:
-			return int(d.rate) == rate and (d.cls == "trader") == (faction == ShipState.Faction.MERCHANT))
+			return int(d.tier) == tier and (d.cls == "trader") == (faction == ShipState.Faction.MERCHANT))
 		if pick.is_empty():
 			pick = [ShipCatalog.by_id("harvest")]
 		var s := add_ship(pick[rng.randi_range(0, pick.size() - 1)].id, faction, p, rng.randf() * TAU)
@@ -121,7 +121,7 @@ func _move(s: ShipState, dt: float) -> void:
 		top *= 1.45
 	if sail == 0 and s.in_reverse:
 		top = -1.8
-	var small := (float(d.rate) - 1.0) / 6.0 # 1 for rate VII, 0 for rate I
+	var small := (ShipCatalog.MAX_TIER - float(d.tier)) / 6.0 # 1 for tier 1, 0 for tier 7
 	var accel := lerpf(1.6, 3.6, small)
 	if top < s.speed:
 		accel *= 0.75
@@ -268,12 +268,6 @@ func _lay(s: ShipState, side: float, aim: Vector2) -> Vector2:
 	var to := aim - s.pos
 	return Vector2(clampf((s.starboard() * side).angle_to(to), -TRAVERSE, TRAVERSE), clampf(to.length(), 14.0, s.def.range))
 
-## Where the middle of a broadside aimed at this point comes down.
-func landing(s: ShipState, side: float, aim: Vector2) -> Vector2:
-	var lay := _lay(s, side, aim)
-	var beam := s.starboard() * side
-	return s.pos + beam * float(s.def.beam) * 0.5 + beam.rotated(lay.x) * lay.y
-
 func _fire_queue(dt: float) -> void:
 	for i in range(_queue.size() - 1, -1, -1):
 		var q := _queue[i]
@@ -405,12 +399,12 @@ func _sink(s: ShipState) -> void:
 	s.in_sail = 0
 	s.dead_time = 0.0
 	var killer: ShipState = ships.get(s.last_hit_by)
-	var xp := 30 + (7 - int(s.def.rate)) * 45
+	var xp := 30 + (int(s.def.tier) - 1) * 45
 	if killer != null and s.since_hit < 20.0 and not killer.ai:
 		killer.xp += xp
 	events.append({ type = "sink", ship = s.id, pos = s.pos, by = s.last_hit_by, xp = xp })
 	if s.ai:
-		for i in 2 + (7 - int(s.def.rate)):
+		for i in 1 + int(s.def.tier):
 			crates.append({ id = _next_id, pos = s.pos + Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(2, 9), gold = rng.randi_range(25, 60), life = 90.0 })
 			_next_id += 1
 

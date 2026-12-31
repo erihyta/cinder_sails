@@ -2,7 +2,7 @@ class_name ShipCatalog
 extends RefCounted
 ## Read-only ship table (data/ships.json). Shared by the sim and the client.
 
-const RATE_NAMES := ["", "I", "II", "III", "IV", "V", "VI", "VII"]
+const MAX_TIER := 7
 
 static var _all: Array[Dictionary] = []
 static var _by_id := {}
@@ -22,17 +22,17 @@ static func has(id: String) -> bool:
 	_load()
 	return _by_id.has(id)
 
-## Best (lowest) rate number that this much captain XP unlocks.
-static func rate_for_xp(xp: int) -> int:
-	var best := 7
+## Highest tier that this much captain XP unlocks.
+static func tier_for_xp(xp: int) -> int:
+	var best := 1
 	for s in all():
 		if xp >= int(s.xp):
-			best = mini(best, int(s.rate))
+			best = maxi(best, int(s.tier))
 	return best
 
-static func xp_for_rate(rate: int) -> int:
+static func xp_for_tier(tier: int) -> int:
 	for s in all():
-		if int(s.rate) == rate:
+		if int(s.tier) == tier:
 			return int(s.xp)
 	return 0
 
