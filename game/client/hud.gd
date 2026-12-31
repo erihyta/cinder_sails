@@ -175,6 +175,13 @@ func _gunnery(c: Vector2) -> void:
 	var p: ShipState = game.player
 	_card(Rect2(c - Vector2(300, 82), Vector2(600, 138)))
 	_text(c + Vector2(0, -54), "Guns free  [Q]" if p.in_guns_free else "Holding fire  [Q]", 17, PAPER if p.in_guns_free else RED.lightened(0.25), BOLD, 0.5)
+	for i in SimWorld.BARRELS.size():
+		var b: Dictionary = SimWorld.BARRELS[i]
+		var at := c + Vector2(-194 if i == 0 else 194, -54)
+		var wait := p.barrel_cd[i]
+		var held: bool = game.aiming_barrel == i
+		_text(at, "%s barrel  %s" % [b.name, "[%d]" % (i + 1) if wait <= 0.0 else "%.0fs" % ceilf(wait)], 17, PAPER if held else (GOLD if wait <= 0.0 else DIM), BOLD, 0.5)
+		_bar(Rect2(at + Vector2(-88, 8), Vector2(176, 5)), 1.0 - wait / float(b.cd), GOLD if wait <= 0.0 else Color(0.70, 0.56, 0.32))
 	for side in 2:
 		var way := side * 2.0 - 1.0
 		var n: int = p.def.guns
@@ -485,4 +492,6 @@ func _touch_controls() -> void:
 	add.call("Ability", Vector2(-260, -124), br, func() -> void: game.ability = true, func() -> void: game.ability = false)
 	add.call("Ammo", Vector2(-136, -228), br, func() -> void: game.toggle_ammo())
 	add.call("Guns", Vector2(-136, -124), br, func() -> void: game.toggle_guns())
+	add.call("Blast", Vector2(-384, -124), br, func() -> void: game.throw_barrel(0))
+	add.call("Fire", Vector2(-384, -228), br, func() -> void: game.throw_barrel(1))
 	add.call("Menu", Vector2(-260, -228), br, toggle_menu)

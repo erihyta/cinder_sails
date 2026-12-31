@@ -22,6 +22,19 @@ const MERCHANTS := 7
 const ABILITY_TIME := { press_sail = 6.0, rapid_fire = 8.0, repair_crew = 8.0, brace = 6.0, mortar = 0.0 }
 const ABILITY_CD := { press_sail = 22.0, rapid_fire = 28.0, repair_crew = 40.0, brace = 26.0, mortar = 9.0 }
 
+## Thrown in any direction. power = damage in broadsides of the thrower (fire: a second,
+## as a share of what the guns of one side can do), life = seconds a patch stays.
+const BARRELS: Array[Dictionary] = [
+	{ id = "explosive", name = "Explosive", radius = 9.0, cd = 14.0, power = 1.5, life = 0.0 },
+	{ id = "fire", name = "Fire", radius = 11.0, cd = 18.0, power = 0.9, life = 8.0 },
+]
+const THROW_RANGE := 60.0
+const THROW_MIN := 8.0
+const THROW_SPEED := 45.0
+const SHOVE := 9.0 ## m/s an explosion gives a tier 1 ship at its middle
+const BURN_AFTER := 3.0 ## seconds a ship burns on after leaving the fire
+const DRIFT := 1.3 ## m/s a patch moves downwind
+
 var map: WorldMap
 var rng := RandomNumberGenerator.new()
 var time := 0.0
@@ -32,6 +45,7 @@ var storm := 0.0 ## 0 fair .. 1 full storm
 var ships := {} ## id -> ShipState
 var shots: Array[Dictionary] = []
 var crates: Array[Dictionary] = []
+var zones: Array[Dictionary] = [] ## patches on the water: {id, kind, owner, pos, prev, radius, left, power}
 var events: Array[Dictionary] = []
 var _queue: Array[Dictionary] = [] ## guns of a rolling broadside still to go off
 var _next_id := 1
@@ -111,6 +125,7 @@ func step() -> void:
 	_collide_ships()
 	_fire_queue(dt)
 	_move_shots(dt)
+	_zones(dt)
 	_crates(dt)
 	_cleanup()
 
@@ -209,6 +224,10 @@ func _timers(s: ShipState, dt: float) -> void:
 	s.gun_clock += dt * rapid
 	s.ability_cd = maxf(0.0, s.ability_cd - dt)
 	s.since_hit += dt
+	for i in BARRELS.size():
+		s.barrel_cd[i] = maxf(0.0, s.barrel_cd[i] - dt)
+	if s.in_barrel >= 0 and s.barrel_cd[s.in_barrel] <= 0.0:
+		_throw(s, s.in_barrel)
 	if s.ability_time > 0.0:
 		s.ability_time = maxf(0.0, s.ability_time - dt)
 		if s.def.ability == "repair_crew":
@@ -357,9 +376,42 @@ func mortar_landing(s: ShipState, aim: Vector2) -> Vector2:
 		if t == null:
 			return Vector2.INF
 		aim = t.pos + t.vel * (t.pos.distance_to(s.pos) / MORTAR_SPEED)
+	return _within(s, aim, m.min_range, m.range)
+
+func _within(s: ShipState, aim: Vector2, near: float, far: float) -> Vector2:
 	var to := aim - s.pos
 	var dir := to.normalized() if to.length() > 0.1 else s.forward()
-	return s.pos + dir * clampf(to.length(), m.min_range, m.range)
+	return s.pos + dir * clampf(to.length(), near, far)
+
+## Siege crews throw as far as their mortar reaches.
+func throw_range(s: ShipState) -> float:
+	return s.def.mortar.range if s.def.ability == "mortar" else THROW_RANGE
+
+## Where a barrel comes down for this aim. INF asks the crew: they lead the picked ship,
+## or else the nearest enemy. INF back when there is nobody in reach.
+func throw_landing(s: ShipState, aim: Vector2) -> Vector2:
+	var far := throw_range(s)
+	if aim == Vector2.INF:
+		var t: ShipState = ships.get(s.in_target)
+		if t == null or not t.alive or t.pos.distance_to(s.pos) > far:
+			t = nearest_enemy(s, far)
+		if t == null:
+			return Vector2.INF
+		aim = t.pos + t.vel * (t.pos.distance_to(s.pos) / THROW_SPEED)
+	return _within(s, aim, THROW_MIN, far)
+
+func _throw(s: ShipState, kind: int) -> void:
+	var at := throw_landing(s, s.in_throw)
+	if at == Vector2.INF:
+		return
+	var b := BARRELS[kind]
+	var broadside: float = float(s.def.ball) * int(s.def.guns)
+	var power: float = b.power * (broadside / float(s.def.reload) if b.life > 0.0 else broadside)
+	var dist := at.distance_to(s.pos)
+	s.barrel_cd[kind] = b.cd
+	_shoot(s, s.pos, (at - s.pos).normalized(), dist, THROW_SPEED, 3.0, dist * 0.32, power, b.radius, ShipState.Ammo.ROUND)
+	shots[-1].barrel = kind
+	events.append({ type = "throw", ship = s.id, pos = s.pos, target = at, time = dist / THROW_SPEED, radius = b.radius, barrel = kind })
 
 func nearest_enemy(s: ShipState, within: float) -> ShipState:
 	var best: ShipState = null
@@ -372,7 +424,7 @@ func nearest_enemy(s: ShipState, within: float) -> ShipState:
 	return best
 
 func _shoot(s: ShipState, from: Vector2, dir: Vector2, dist: float, speed: float, h0: float, arc: float, dmg: float, radius: float, ammo: int) -> void:
-	shots.append({ id = _next_id, owner = s.id, from = from, pos = from, prev = from, dir = dir, dist = dist, speed = speed, h0 = h0, arc = arc, h = h0, prev_h = h0, t = 0.0, dmg = dmg, radius = radius, ammo = ammo })
+	shots.append({ id = _next_id, owner = s.id, from = from, pos = from, prev = from, dir = dir, dist = dist, speed = speed, h0 = h0, arc = arc, h = h0, prev_h = h0, t = 0.0, dmg = dmg, radius = radius, ammo = ammo, barrel = -1 })
 	_next_id += 1
 
 ## Living ships by map square. A ship is listed in every square it touches, so a ball
@@ -410,7 +462,10 @@ func _move_shots(dt: float) -> void:
 		var gone := false
 		if b.radius > 0.0:
 			if b.t >= 1.0:
-				_blast(b)
+				if b.barrel >= 0 and float(BARRELS[b.barrel].life) > 0.0:
+					_light(b)
+				else:
+					_blast(b)
 				gone = true
 		else:
 			var near: Array[ShipState] = grid.get(Vector2i(((b.pos as Vector2) / CELL).floor()), nobody)
@@ -451,13 +506,66 @@ func _blast(b: Dictionary) -> void:
 		var d := maxf(0.0, s.pos.distance_to(b.pos) - float(s.def.beam) * 0.5)
 		if d < b.radius:
 			_damage(s, float(b.dmg) * lerpf(1.0, 0.4, d / b.radius), 0.08, b.owner)
+			if b.barrel >= 0:
+				_shove(s, b.pos, 1.0 - 0.6 * d / b.radius)
 
-func _damage(s: ShipState, amount: float, sail: float, by: int) -> void:
+## Pushes a ship away from a point. Big hulls hardly notice.
+func _shove(s: ShipState, from: Vector2, how: float) -> void:
+	var push := (s.pos - from).normalized() * SHOVE * how * minf(1.0, 700.0 / float(s.def.hp))
+	s.vel += push
+	s.speed += push.dot(s.forward())
+
+# --- Patches on the water ---------------------------------------------------
+
+func _light(b: Dictionary) -> void:
+	var kind: String = BARRELS[b.barrel].id
+	events.append({ type = "light", kind = kind, pos = b.pos })
+	if map.height_at(b.pos) < 0.0:
+		zones.append({ id = _next_id, kind = kind, owner = b.owner, pos = b.pos, prev = b.pos, radius = b.radius, left = BARRELS[b.barrel].life, power = b.dmg })
+		_next_id += 1
+
+## Whether any part of the hull is in the patch.
+func _touches(s: ShipState, z: Dictionary) -> bool:
+	var half: Vector2 = s.forward() * float(s.def.length) * 0.45
+	var near := Geometry2D.get_closest_point_to_segment(z.pos, s.pos - half, s.pos + half)
+	return near.distance_to(z.pos) < float(z.radius) + float(s.def.beam) * 0.4
+
+func _zones(dt: float) -> void:
+	for i in range(zones.size() - 1, -1, -1):
+		var z := zones[i]
+		z.left -= dt
+		z.prev = z.pos
+		z.pos += Vector2.from_angle(wind_to) * wind_strength * DRIFT * dt
+		if z.left <= 0.0 or map.height_at(z.pos) > 0.0:
+			zones.remove_at(i)
+			continue
+		for s: ShipState in ships.values():
+			if s.alive and _touches(s, z): # fire knows no friends, not even who threw it
+				s.burn = BURN_AFTER
+				s.burn_rate = z.power
+				s.burn_by = z.owner
+	for s: ShipState in ships.values():
+		if s.alive and s.burn > 0.0:
+			s.burn -= dt
+			_damage(s, s.burn_rate * dt, 0.03 * dt, s.burn_by, true)
+
+## Whether sailing straight between two points means crossing a fire. A fire the ship is
+## already in does not count: straight on is as good a way out as any.
+func fire_between(a: Vector2, b: Vector2, room: float) -> bool:
+	for z in zones:
+		if z.kind == "fire" and a.distance_to(z.pos) > float(z.radius) + room:
+			if Geometry2D.get_closest_point_to_segment(z.pos, a, b).distance_to(z.pos) < float(z.radius) + room:
+				return true
+	return false
+
+func _damage(s: ShipState, amount: float, sail: float, by: int, burning := false) -> void:
 	if not s.alive:
 		return
 	if by != 0:
-		amount = maxf(amount * 0.35, amount - float(s.def.armor))
-		s.last_hit_by = by
+		if not burning: # armour stops iron, not fire
+			amount = maxf(amount * 0.35, amount - float(s.def.armor))
+		if by != s.id: # burning in your own fire does not clear whoever drove you into it
+			s.last_hit_by = by
 		s.since_hit = 0.0
 	if s.ability_time > 0.0 and s.def.ability == "brace":
 		amount *= 0.4
@@ -473,10 +581,13 @@ func _sink(s: ShipState) -> void:
 	s.dead_time = 0.0
 	var killer: ShipState = ships.get(s.last_hit_by)
 	var xp := 30 + (int(s.def.tier) - 1) * 45
+	var betrayed := killer != null and not killer.hostile_to(s) # burnt a friend: no reward
+	if betrayed:
+		xp = 0
 	if killer != null and s.since_hit < 20.0 and not killer.ai:
 		killer.xp += xp
 	events.append({ type = "sink", ship = s.id, pos = s.pos, by = s.last_hit_by, xp = xp })
-	if s.ai:
+	if s.ai and (not betrayed or killer.ai):
 		for i in 1 + int(s.def.tier):
 			crates.append({ id = _next_id, pos = s.pos + Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(2, 9), gold = rng.randi_range(25, 60), life = 90.0 })
 			_next_id += 1

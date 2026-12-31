@@ -217,6 +217,24 @@ func run() -> void:
 		await press(KEY_ESCAPE, true); await press(KEY_ESCAPE, false)
 		await wait(0.3)
 		print("input: Esc opens the menu %s, world waits %s, Esc closes and sails on %s" % [opened, paused, not g.hud.menu_open() and p.pos != stood])
+	if want("barrels"):
+		refit("wayfarer"); place(Vector2(-60, 20), 0.3); p.in_sail = 2; p.speed = 8.0; sky(10.0, 0.0)
+		p.in_guns_free = false
+		var chaser := foe("resolve", -p.forward() * 46.0, 0.3); chaser.in_sail = 2; chaser.speed = 8.0
+		g.rig.set_view(1.9, 46, 110); await wait(0.6)
+		await point(p.pos - p.forward() * 40.0); await press(KEY_1, true); await snap("barrel_aim")
+		var waits: bool = p.barrel_cd[0] == 0.0 and g.aiming_barrel == 0
+		await button(MOUSE_BUTTON_RIGHT, true, 0.05); await button(MOUSE_BUTTON_RIGHT, false, 0.1); await press(KEY_1, false)
+		var off: bool = p.barrel_cd[0] == 0.0
+		await point(chaser.pos + chaser.vel * 1.4); await press(KEY_1, true)
+		var e := InputEventKey.new(); e.physical_keycode = KEY_1; e.keycode = KEY_1; e.pressed = false
+		Input.parse_input_event(e)
+		await wait(0.45); await snap("barrel_fly"); await wait(0.65); await snap("barrel_blast")
+		print("input: hold 1 aims %s, right click calls it off %s, letting go throws %s, hits %s" % [waits, off, p.barrel_cd[0] > 0.0, chaser.hp < float(chaser.def.hp)])
+		await key(KEY_2, 0.08); await wait(2.0); await snap("fire1")
+		print("input: a tap on 2 throws at the enemy %s, burning %s" % [p.barrel_cd[1] > 0.0, chaser.burn > 0.0])
+		sky(23.0, 0.0); await wait(1.5); await snap("fire_night"); sky(10.0, 0.0)
+		p.in_guns_free = true; chaser.alive = false
 	if want("admin"):
 		var gold: int = p.gold
 		var xp: int = p.xp

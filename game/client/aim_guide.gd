@@ -2,7 +2,7 @@ class_name AimGuide
 extends Node3D
 ## Marks on the water that show what the guns will do: an outline round the ship
 ## each side is firing at, the gun range while asked for, and the
-## mortar's landing circle. Asks the sim, so it never disagrees with it.
+## landing circle of a mortar shell or barrel. Asks the sim, so it never disagrees with it.
 
 const GOLD := Color(1.0, 0.80, 0.36)
 const PALE := Color(0.92, 0.97, 1.0)
@@ -13,6 +13,7 @@ var _flat := _material(0)
 var _round := _material(1)
 var _range: MeshInstance3D
 var _range_shown := 0.0
+var _range_at := 0.0
 var _targets: Array[MeshInstance3D] = []
 var _mortar: MeshInstance3D
 var _picked: MeshInstance3D
@@ -37,7 +38,7 @@ func setup(ocean: Ocean, air: Atmosphere) -> void:
 	_picked = _add(plane, _flat)
 
 ## `cursor` is INF when there is no mouse.
-func update(sim: SimWorld, p: ShipState, views: Dictionary, zoom: float, cursor: Vector2, guns: bool, mortar: bool) -> void:
+func update(sim: SimWorld, p: ShipState, views: Dictionary, zoom: float, cursor: Vector2, guns: bool, mortar: bool, barrel: int) -> void:
 	for n: GeometryInstance3D in get_children():
 		n.visible = false
 	if not p.alive:
@@ -45,9 +46,11 @@ func update(sim: SimWorld, p: ShipState, views: Dictionary, zoom: float, cursor:
 	for m: ShaderMaterial in [_flat, _round]:
 		m.set_shader_parameter("width", clampf(zoom * 0.0042, 0.16, 0.7))
 	var view: ShipView = views[p.id]
-	_range_shown = move_toward(_range_shown, 1.0 if guns else 0.0, get_process_delta_time() * 6.0)
+	_range_shown = move_toward(_range_shown, 1.0 if guns or barrel >= 0 else 0.0, get_process_delta_time() * 6.0)
+	if guns: _range_at = p.def.range
+	elif barrel >= 0: _range_at = sim.throw_range(p)
 	if _range_shown > 0.0:
-		_show(_range, view.flat_pos, Vector2.RIGHT, Vector2(p.def.range, 0.0), Color(RIM, 0.60 * _range_shown), 0.24)
+		_show(_range, view.flat_pos, Vector2.RIGHT, Vector2(_range_at, 0.0), Color(RIM, 0.60 * _range_shown), 0.24)
 	for i in 2:
 		var side := -1.0 if i == 0 else 1.0
 		var loaded := p.in_guns_free and p.loaded(side) * 2 >= int(p.def.guns) # half the side or more
@@ -57,7 +60,10 @@ func update(sim: SimWorld, p: ShipState, views: Dictionary, zoom: float, cursor:
 	if views.has(p.in_target): # a wider ring, so it reads together with the gold outline
 		var v: ShipView = views[p.in_target]
 		_show(_picked, v.flat_pos, v.state.forward(), Vector2(float(v.state.def.length) * 0.42, float(v.state.def.beam) * 0.5 + 4.0), FIRE, 0.0)
-	if mortar:
+	if barrel >= 0:
+		var b: Dictionary = SimWorld.BARRELS[barrel]
+		_show(_mortar, sim.throw_landing(p, cursor), Vector2.RIGHT, Vector2(0.0, b.radius), Color(FIRE, 0.95) if p.barrel_cd[barrel] <= 0.0 else Color(PALE, 0.45), 0.22)
+	elif mortar:
 		var at := sim.mortar_landing(p, cursor)
 		if at != Vector2.INF:
 			_show(_mortar, at, Vector2.RIGHT, Vector2(0.0, p.def.mortar.radius), Color(FIRE, 0.95) if p.ability_cd <= 0.0 else Color(PALE, 0.45), 0.22)

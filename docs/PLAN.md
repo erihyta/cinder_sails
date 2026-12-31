@@ -1,6 +1,6 @@
 # Plan: skills, ramming, gear and life outside fighting
 
-Status: proposal, nothing here is built. All numbers are starting points to tune by playing.
+Status: step 1 is built (every ship carries both barrels; slots by tier and choosing them in port come with step 2, when there are four). The rest is a proposal. All numbers are starting points to tune by playing.
 
 ## The idea in one paragraph
 
@@ -122,11 +122,11 @@ Gear comes after skills because several items only make sense once barrels and r
 - **Saves** gain gear, standing and town levels, with a version number so old captains still load.
 - **Tests.** Each rule gets a headless check, as the guns have now.
 
-## Decisions for the owner
+## Decided
 
-1. Do fire and explosions hurt friends? Proposed: fire yes, explosions no.
-2. Are barrels limited by cooldown only, or also bought in port? Proposed: cooldown only, so nobody saves them "for later".
-3. May players raid merchants? Proposed: yes, in step 6.
+1. Fire hurts friends, explosions do not. Sinking a friend with fire pays nothing.
+2. Barrels are limited by cooldown only.
+3. Players may raid merchants, from step 6.
 
 ## Sources
 

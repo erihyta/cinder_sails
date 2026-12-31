@@ -17,6 +17,13 @@ var steer := 0.0 ## from the touch controls
 var ability := false
 var cursor := Vector2.INF ## the mouse on the sea; INF on touchscreens
 var aiming_mortar := false
+var aiming_barrel := -1 ## index into SimWorld.BARRELS while its key is held
+var _barrel_for := 0.0 ## seconds it has been held
+var _barrel_off := false ## called off: ignore the keys until they are let go
+const TAP := 0.2 ## a shorter press throws without aiming
+var _right_at := Vector2.INF
+var _barrels: MultiMeshInstance3D
+var _zone_views := {} ## zone id -> ZoneView
 var showing_range := false
 const PICK := 70.0 ## how close to a ship a click counts, in screen points
 const FORGET := 320.0 ## metres at which a picked target is dropped
@@ -40,7 +47,7 @@ func _enter_tree() -> void:
 	_bind("sail_up", [KEY_W]); _bind("sail_down", [KEY_S])
 	_bind("left", [KEY_A]); _bind("right", [KEY_D])
 	_bind("range", [KEY_E]); _bind("hold_fire", [KEY_Q])
-	_bind("ability", [KEY_SHIFT]); _bind("ammo", [KEY_R]); _bind("port", [KEY_F]); _bind("menu", [KEY_ESCAPE]); _bind("admin", [KEY_F1])
+	_bind("barrel0", [KEY_1]); _bind("barrel1", [KEY_2]); _bind("ability", [KEY_SHIFT]); _bind("ammo", [KEY_R]); _bind("port", [KEY_F]); _bind("menu", [KEY_ESCAPE]); _bind("admin", [KEY_F1])
 	_bind("cam_left", [KEY_LEFT, KEY_Z]); _bind("cam_right", [KEY_RIGHT, KEY_C])
 
 func _bind(action: String, keys: Array) -> void:
@@ -62,12 +69,14 @@ func _ready() -> void:
 	ocean.setup(sim.map, low)
 	add_child(guide)
 	guide.setup(ocean, air)
+	ocean.share_seabed(Look.fire)
 	add_child(land)
 	land.build(sim.map, low)
 	add_child(rig)
 	Fx.warm_up(self)
 	_balls = _swarm(_ball_mesh(), 4096)
 	_crates = _swarm(_crate_mesh(), 96)
+	_barrels = _swarm(_barrel_mesh(), 64)
 	_ripples = _swarm(_ripple_mesh(), 64, true)
 	_target_marker()
 	var home := sim.map.ports[0]
@@ -81,11 +90,12 @@ func _ready() -> void:
 	hud.setup(self)
 	hud.toast("W / S set sail   ·   A / D steer")
 	hud.toast("Your guns fire by themselves   ·   Click a ship to pick the target")
+	hud.toast("1 and 2 throw barrels: hold to aim, tap to let the crew aim")
 
 # --- Per frame --------------------------------------------------------------
 
 func _process(delta: float) -> void:
-	_read_input()
+	_read_input(delta)
 	if not hud.menu_open(): # the world waits behind the menu
 		_acc = minf(_acc + delta, 0.2)
 	while _acc >= SimWorld.TICK:
@@ -102,12 +112,13 @@ func _process(delta: float) -> void:
 	ocean.sea_state = lerpf(0.75, 1.10, clampf(sim.wind_strength - 0.5, 0.0, 1.0)) + sim.storm * 0.55
 	ocean.advance(delta, rig.position)
 	_check_target()
-	guide.update(sim, player, views, rig.distance, cursor, showing_range, aiming_mortar)
+	guide.update(sim, player, views, rig.distance, cursor, showing_range, aiming_mortar, aiming_barrel)
 	air.fit_shadows(rig.sea_depths())
 	air.update(delta, sim, rig, ocean.focus())
 	land.update(air.night, player.pos)
 	_draw_rings(delta)
 	_draw_swarms(alpha)
+	_draw_zones(alpha, delta)
 	if not player.alive and player.dead_time > 5.0:
 		sim.respawn(player)
 		rig.jump()
@@ -116,15 +127,18 @@ func _process(delta: float) -> void:
 	if _saved > 15.0:
 		_save_captain()
 
-func _read_input() -> void:
+func _read_input(delta: float) -> void:
 	var busy := hud.panel_open()
 	player.in_rudder = 0.0 if busy else clampf(Input.get_axis("left", "right") + steer, -1.0, 1.0)
 	player.in_reverse = Input.is_action_pressed("sail_down") and player.in_sail == 0 and not busy
 	player.in_ability = false
+	player.in_barrel = -1
 	player.in_aim = Vector2.INF
 	aiming_mortar = false
 	showing_range = Input.is_action_pressed("range") and not busy
 	if busy:
+		aiming_barrel = -1
+		_barrel_off = true
 		_ability_held = false
 		_taps.clear()
 		return
@@ -146,6 +160,34 @@ func _read_input() -> void:
 		player.in_ability = true
 		if player.def.ability == "mortar":
 			player.in_aim = _taps.ability
+	_read_barrels(delta)
+
+## Hold a barrel's key to see where it lands and let go to throw; a tap leaves the aim
+## to the crew; a right click calls it off.
+func _read_barrels(delta: float) -> void:
+	var down := -1
+	for i in SimWorld.BARRELS.size():
+		if Input.is_action_just_pressed("barrel%d" % i) or i == aiming_barrel and Input.is_action_pressed("barrel%d" % i):
+			down = i
+	if Input.is_action_pressed("barrel0") or Input.is_action_pressed("barrel1"):
+		if _barrel_off: down = -1
+	else:
+		_barrel_off = false
+	if not player.alive: down = -1
+	if aiming_barrel >= 0 and down == -1 and not _barrel_off and player.alive:
+		throw_barrel(aiming_barrel, cursor if _barrel_for >= TAP else Vector2.INF)
+	_barrel_for = _barrel_for + delta if down == aiming_barrel else 0.0
+	aiming_barrel = down
+	if _taps.has("barrel"):
+		player.in_barrel = _taps.barrel
+		player.in_throw = _taps.throw
+
+func throw_barrel(kind: int, at := Vector2.INF) -> void:
+	if player.barrel_cd[kind] <= 0.0 and sim.throw_landing(player, at) == Vector2.INF:
+		hud.toast("Nobody close enough to throw at")
+		return
+	_taps.barrel = kind
+	_taps.throw = at
 
 func change_sail(by: int) -> void:
 	player.in_sail = clampi(player.in_sail + by, 0, 3)
@@ -161,9 +203,12 @@ func _unhandled_input(event: InputEvent) -> void:
 	rig.handle(event)
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT: # taps arrive here too
 		if event.pressed:
-			_pressed_at = Vector2.INF if aiming_mortar else event.position
+			_pressed_at = Vector2.INF if aiming_mortar or aiming_barrel >= 0 else event.position
 		elif _pressed_at.distance_to(event.position) < 14.0:
 			_pick_target(event.position)
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT: # a drag turns the camera
+		if event.pressed: _right_at = event.position
+		elif aiming_barrel >= 0 and _right_at.distance_to(event.position) < 14.0: _barrel_off = true
 	if event.is_action_pressed("admin"):
 		hud.toggle_admin()
 	if event.is_action_pressed("menu"):
@@ -223,6 +268,13 @@ func _drain_events() -> void:
 					Fx.play("flash", _on_sea(e.pos, 4.5), 1.4)
 				if e.ship == player.id or (e.target as Vector2).distance_to(player.pos) < 60.0:
 					_show_marker(e.target, e.radius, e.time)
+			"throw":
+				if near: Fx.play("muzzle", _on_sea(e.pos, 4.0), 1.4)
+				if e.ship == player.id: _show_marker(e.target, e.radius, e.time)
+			"light":
+				if near:
+					Fx.play("flash", _on_sea(e.pos, 0.5), 3.0)
+					Fx.play("dust", _on_sea(e.pos), 2.4)
 			"splash":
 				if near:
 					Fx.play("splash", _on_sea(e.pos), 1.9)
@@ -256,7 +308,7 @@ func _drain_events() -> void:
 					Fx.play("blast", _on_sea(e.pos, 2.0), 2.0)
 					_ring(e.pos, 22.0, 5.0)
 				if e.ship == player.id: hud.toast("Your ship is lost!")
-				elif e.by == player.id: hud.toast("%s sunk   +%d XP" % [sim.ships[e.ship].def.name, e.xp])
+				elif e.by == player.id: hud.toast("%s sunk   +%d XP" % [sim.ships[e.ship].def.name, e.xp] if e.xp > 0 else "You sank a friend: %s" % sim.ships[e.ship].def.name)
 	sim.events.clear()
 
 func _on_sea(p: Vector2, up := 0.0) -> Vector3:
@@ -265,21 +317,44 @@ func _on_sea(p: Vector2, up := 0.0) -> Vector3:
 func _draw_swarms(alpha: float) -> void:
 	var mm := _balls.multimesh
 	var n := 0
+	var kegs := 0
 	for b in sim.shots:
 		var p: Vector2 = (b.prev as Vector2).lerp(b.pos, alpha)
 		if p.distance_squared_to(player.pos) > 400.0 * 400.0: # too far to see a ball
+			continue
+		if b.barrel >= 0:
+			if kegs < _barrels.multimesh.instance_count:
+				var tumble := Basis(Vector3(b.dir.y, 0, -b.dir.x), -float(b.t) * float(b.dist) * 0.16)
+				_barrels.multimesh.set_instance_transform(kegs, Transform3D(tumble.scaled(Vector3.ONE * 1.5), Vector3(p.x, lerpf(b.prev_h, b.h, alpha), p.y)))
+				kegs += 1
 			continue
 		mm.set_instance_transform(n, Transform3D(Basis().scaled(Vector3.ONE * (2.4 if b.radius > 0.0 else 1.0)), Vector3(p.x, lerpf(b.prev_h, b.h, alpha), p.y)))
 		n += 1
 		if n == mm.instance_count:
 			break
 	mm.visible_instance_count = n
+	_barrels.multimesh.visible_instance_count = kegs
 	mm = _crates.multimesh
 	mm.visible_instance_count = mini(sim.crates.size(), mm.instance_count)
 	for i in mm.visible_instance_count:
 		var c := sim.crates[i]
 		var basis_ := Basis.from_euler(Vector3(sin(sim.time * 1.3 + c.id) * 0.25, float(c.id) + sim.time * 0.2, cos(sim.time * 1.1 + c.id) * 0.25))
 		mm.set_instance_transform(i, Transform3D(basis_, _on_sea(c.pos, 0.25)))
+
+func _draw_zones(alpha: float, delta: float) -> void:
+	var live := {}
+	for z in sim.zones:
+		live[z.id] = true
+		if not _zone_views.has(z.id):
+			var v := ZoneView.new()
+			add_child(v)
+			v.setup(z, ocean)
+			_zone_views[z.id] = v
+		_zone_views[z.id].update(z, alpha, delta, ocean)
+	for id: int in _zone_views.keys():
+		if not live.has(id):
+			_zone_views[id].queue_free()
+			_zone_views.erase(id)
 
 # --- Scene setup ------------------------------------------------------------
 
@@ -330,6 +405,19 @@ func _ball_mesh() -> Mesh:
 	mat.albedo_color = Color(0.07, 0.07, 0.08)
 	m.material = mat
 	return m
+
+func _barrel_mesh() -> Mesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var wood := Color(0.55, 0.33, 0.16)
+	ShipBuilder._cylinder(st, Vector3(0, -0.75, 0), Vector3(0, 0, 0), 0.45, 0.62, wood, 10)
+	ShipBuilder._cylinder(st, Vector3(0, 0, 0), Vector3(0, 0.75, 0), 0.62, 0.45, wood, 10)
+	ShipBuilder._cylinder(st, Vector3(0, -0.76, 0), Vector3(0, -0.75, 0), 0.0, 0.45, wood, 10)
+	for y: float in [-0.5, 0.3]:
+		ShipBuilder._cylinder(st, Vector3(0, y, 0), Vector3(0, y + 0.2, 0), 0.60, 0.60, Color(0.85, 0.25, 0.12), 10)
+	st.generate_normals()
+	st.set_material(Look.solid)
+	return st.commit()
 
 func _crate_mesh() -> Mesh:
 	var st := SurfaceTool.new()

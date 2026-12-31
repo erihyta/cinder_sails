@@ -80,7 +80,7 @@ static func _avoid_land(s: ShipState, w: SimWorld, want: Vector2) -> Vector2:
 	for i in 9:
 		for side: float in ([1.0] if i == 0 else [s.ai_side, -s.ai_side]):
 			var d := want.rotated(side * i * 0.33)
-			if w.map.height_at(s.pos + d * look) < -3.2 and w.map.height_at(s.pos + d * look * 0.5) < -3.2:
+			if w.map.height_at(s.pos + d * look) < -3.2 and w.map.height_at(s.pos + d * look * 0.5) < -3.2 and not w.fire_between(s.pos, s.pos + d * look, float(s.def.length) * 0.5):
 				return d
 	return w.map.downhill(s.pos)
 

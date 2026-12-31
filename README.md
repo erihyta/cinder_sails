@@ -15,6 +15,7 @@ Open `game/project.godot` in Godot 4.8 and press F5.
 | A / D | steer |
 | (nothing) | your guns fire by themselves at enemies in range and beside the ship |
 | Q | hold fire / let the guns fire again |
+| 1 / 2 | throw an explosive / fire barrel in any direction: hold to aim, let go to throw, right click to call off; a tap lets the crew aim |
 | Hold E | show the range of your guns |
 | Shift | class ability (siege mortar: hold to see where it lands, release to fire) |
 | Left click a ship | your guns prefer it while it is in range and arc; click water to clear |

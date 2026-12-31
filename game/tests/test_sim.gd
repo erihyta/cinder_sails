@@ -17,12 +17,37 @@ func open_water(w: SimWorld) -> Vector2:
 	return Vector2.ZERO if w.map.height_at(Vector2.ZERO) < -8.0 else Vector2(0, 60)
 
 func _init() -> void:
+	# Server cost. First of all: Windows slows a windowless process down after about ten seconds.
+	var w := SimWorld.new()
+	w.map.heights.fill(-10.0)
+	for i in 100:
+		var gunner := w.add_ship("valiant", ShipState.Faction.PLAYER if i % 2 else ShipState.Faction.PIRATE, Vector2(-600 + (i / 2) * 24.0, (i % 2) * 60.0), 0.0, false)
+		gunner.hp = 1e9; gunner.in_fire_port = true; gunner.in_fire_starboard = true
+	var spent := 0
+	var worst := 0
+	var most := 0
+	for i in 60:
+		var t1 := Time.get_ticks_usec()
+		w.step()
+		t1 = Time.get_ticks_usec() - t1
+		spent += t1; worst = maxi(worst, t1); most = maxi(most, w.shots.size())
+		w.events.clear()
+	print("bench: 100 frigates firing both sides, %d balls: %.1f ms per tick, worst %.1f" % [most, spent / 60000.0, worst / 1000.0])
+	for n: int in [20, 100]:
+		w = SimWorld.new()
+		while w.ships.size() < n:
+			w._spawn_npc(ShipState.Faction.PIRATE if w.ships.size() % 2 else ShipState.Faction.MERCHANT)
+		var t0 := Time.get_ticks_usec()
+		for i in 300:
+			w.step()
+		print("bench: %3d ships  %.2f ms per tick (budget 33 ms)" % [n, (Time.get_ticks_usec() - t0) / 300000.0])
+
 	check(ShipCatalog.all().size() == 33 and ShipCatalog.playable().size() == 10, "catalog: 33 ships, 10 playable")
 	check(ShipCatalog.tier_for_xp(0) == 1 and ShipCatalog.tier_for_xp(500) == 3 and ShipCatalog.tier_for_xp(99999) == 7, "XP unlocks tiers")
 	check(Sailing.efficiency(45, 0.0) > Sailing.efficiency(45, 1.0), "fore-and-aft rigs point higher")
 	check(Sailing.efficiency(180, 1.0) > Sailing.efficiency(180, 0.0), "square rigs run faster")
 
-	var w := SimWorld.new()
+	w = SimWorld.new()
 	var s := w.add_ship("wayfarer", ShipState.Faction.PLAYER, open_water(w), w.wind_to, false)
 	s.in_sail = 3
 	run(w, 6.0)
@@ -128,6 +153,52 @@ func _init() -> void:
 	check(s.gold == 0 and s.xp == 200, "admin grants, never below zero")
 	friend.alive = false
 
+	# Barrels: thrown any way, also where no gun bears.
+	w = SimWorld.new()
+	w.map.heights.fill(-10.0)
+	s = w.add_ship("wayfarer", ShipState.Faction.PLAYER, Vector2.ZERO, 0.0, false)
+	t = w.add_ship("wayfarer", ShipState.Faction.PIRATE, Vector2(-40, 0), 0.0, false)
+	var pal := w.add_ship("wayfarer", ShipState.Faction.MERCHANT, Vector2(-40, 7), 0.0, false)
+	s.in_barrel = 0
+	w.step()
+	check(s.barrel_cd[0] > 13.0, "a barrel can be thrown astern without aiming")
+	run(w, 2.0)
+	check(t.hp < float(t.def.hp) - 90.0 and pal.hp == float(pal.def.hp), "explosion: %.0f damage to the enemy, none to a friend" % (float(t.def.hp) - t.hp))
+	check(t.pos.distance_to(Vector2(-40, 0)) > 1.0 or t.vel.length() > 0.5, "and it shoves the ship (%.1f m)" % t.pos.distance_to(Vector2(-40, 0)))
+	s.in_barrel = 0
+	run(w, 1.0)
+	check(w.shots.is_empty(), "no second barrel before it is ready")
+	t.pos = Vector2(-200, 0); t.vel = Vector2.ZERO; t.speed = 0.0
+	s.barrel_cd[0] = 0.0
+	w.step()
+	check(s.barrel_cd[0] == 0.0, "nobody in reach: the barrel is kept")
+	t.pos = Vector2(-40, 0); t.hp = t.def.hp
+	s.in_barrel = 1; s.in_throw = t.pos
+	run(w, 1.5)
+	s.in_barrel = -1
+	check(w.zones.size() == 1, "fire barrel leaves a burning patch")
+	var lit: Vector2 = w.zones[0].pos
+	run(w, 4.0)
+	check(t.hp < float(t.def.hp) - 50.0 and pal.hp < float(pal.def.hp) and t.sail_hp < 0.95, "fire burns hull and sails, friends too (%.0f, %.0f)" % [float(t.def.hp) - t.hp, float(pal.def.hp) - pal.hp])
+	check((w.zones[0].pos - lit).dot(Vector2.from_angle(w.wind_to)) > 3.0, "the patch drifts downwind")
+	t.pos = Vector2(200, 0); pal.pos = Vector2(200, 60)
+	run(w, 1.0)
+	check(t.burn > 0.0, "a ship burns on after leaving")
+	run(w, 6.0)
+	check(w.zones.is_empty() and t.burn <= 0.0, "fire goes out")
+	pal.hp = 1.0; s.xp = 0
+	w._damage(pal, 5.0, 0.0, s.id, true)
+	check(not pal.alive and s.xp == 0 and w.crates.is_empty(), "burning a friend pays nothing")
+	# A chasing pirate goes round a fire dropped in its way.
+	w = SimWorld.new()
+	w.map.heights.fill(-10.0)
+	s = w.add_ship("wayfarer", ShipState.Faction.PLAYER, Vector2(200, 0), 0.0, false)
+	t = w.add_ship("wayfarer", ShipState.Faction.PIRATE, Vector2(50, 0), 0.0, true)
+	t.speed = 10.0; t.vel = Vector2(10, 0); w.wind_to = 0.0
+	w.zones.append({ id = 9999, kind = "fire", owner = s.id, pos = Vector2(120, 0), prev = Vector2(120, 0), radius = 11.0, left = 60.0, power = 15.0 })
+	run(w, 12.0)
+	check(t.hp == float(t.def.hp) and t.pos.x > 100.0, "AI steers round fire (now at %.0f, %.0f)" % [t.pos.x, t.pos.y])
+
 	# Port side, and the mortar.
 	w = SimWorld.new()
 	s = w.add_ship("wayfarer", ShipState.Faction.PLAYER, open_water(w), 0.0, false)
@@ -146,31 +217,6 @@ func _init() -> void:
 	check(not w.buy_ship(s, "ironwood") and w.buy_ship(s, "resolve") and s.gold == 100, "buy a ship; planned ships are refused")
 	for p in w.map.ports:
 		check(w.map.height_at(p.pos) < -1.5, "%s dock is afloat (%.1f)" % [p.name, w.map.height_at(p.pos)])
-
-	# Server cost. Before the soak: Windows slows a windowless process down after about ten seconds.
-	w = SimWorld.new()
-	w.map.heights.fill(-10.0)
-	for i in 100:
-		var gunner := w.add_ship("valiant", ShipState.Faction.PLAYER if i % 2 else ShipState.Faction.PIRATE, Vector2(-600 + (i / 2) * 24.0, (i % 2) * 60.0), 0.0, false)
-		gunner.hp = 1e9; gunner.in_fire_port = true; gunner.in_fire_starboard = true
-	var spent := 0
-	var worst := 0
-	var most := 0
-	for i in 60:
-		var t1 := Time.get_ticks_usec()
-		w.step()
-		t1 = Time.get_ticks_usec() - t1
-		spent += t1; worst = maxi(worst, t1); most = maxi(most, w.shots.size())
-		w.events.clear()
-	print("bench: 100 frigates firing both sides, %d balls: %.1f ms per tick, worst %.1f" % [most, spent / 60000.0, worst / 1000.0])
-	for n: int in [20, 100]:
-		w = SimWorld.new()
-		while w.ships.size() < n:
-			w._spawn_npc(ShipState.Faction.PIRATE if w.ships.size() % 2 else ShipState.Faction.MERCHANT)
-		var t0 := Time.get_ticks_usec()
-		for i in 300:
-			w.step()
-		print("bench: %3d ships  %.2f ms per tick (budget 33 ms)" % [n, (Time.get_ticks_usec() - t0) / 300000.0])
 
 	# Soak: a populated world for five minutes.
 	w = SimWorld.new()
