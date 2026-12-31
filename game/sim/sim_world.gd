@@ -26,17 +26,18 @@ const FLAG_CALM := 5.0 ## seconds without a hit before the flag can change
 const ABILITY_TIME := { press_sail = 6.0, rapid_fire = 8.0, repair_crew = 8.0, brace = 6.0, mortar = 0.0 }
 const ABILITY_CD := { press_sail = 22.0, rapid_fire = 28.0, repair_crew = 40.0, brace = 26.0, mortar = 9.0 }
 
-## What fits a slot. All but the last are barrels, thrown in any direction. life = seconds a patch stays. power = damage in broadsides of
+## What fits a slot. All but Ramming Speed are barrels, thrown in any direction. life = seconds a patch stays. power = damage in broadsides of
 ## the thrower (fire: a second, as a share of what the guns of one side can do; repair:
-## share of the hull mended a second; ram: times the damage of an ordinary ram). own = a throw without aim lands on the thrower.
+## share of the hull mended a second; ram: times the damage of an ordinary ram; whirl: strength of the stream). own = a throw without aim lands on the thrower.
 const BARRELS: Array[Dictionary] = [
 	{ id = "explosive", name = "Explosive", radius = 9.0, cd = 14.0, power = 1.5, life = 0.0, own = false },
 	{ id = "fire", name = "Fire", radius = 11.0, cd = 18.0, power = 0.9, life = 8.0, own = false },
 	{ id = "repair", name = "Repair", radius = 12.0, cd = 25.0, power = 0.04, life = 6.0, own = true },
 	{ id = "fog", name = "Fog", radius = 22.0, cd = 25.0, power = 0.0, life = 10.0, own = true },
 	{ id = "ram", name = "Ramming Speed", radius = 0.0, cd = 20.0, power = 2.0, life = 4.0, own = true },
+	{ id = "whirl", name = "Whirlpool", radius = 20.0, cd = 30.0, power = 1.0, life = 7.0, own = false },
 ]
-enum Barrel { EXPLOSIVE, FIRE, REPAIR, FOG, RAM }
+enum Barrel { EXPLOSIVE, FIRE, REPAIR, FOG, RAM, WHIRL }
 const THROW_RANGE := 60.0
 const THROW_MIN := 8.0
 const THROW_SPEED := 45.0
@@ -70,6 +71,7 @@ var storm := 0.0 ## 0 fair .. 1 full storm
 var ships := {} ## id -> ShipState
 var shots: Array[Dictionary] = []
 var crates: Array[Dictionary] = []
+var ghost_done := false ## the ghost ship has shown itself tonight
 var bottles: Array[Dictionary] = [] ## see Salvage, as are the wrecks
 var wrecks: Array[Dictionary] = []
 var zones: Array[Dictionary] = [] ## patches on the water: {id, kind, owner, pirate, pos, prev, radius, left, power}
@@ -137,7 +139,7 @@ func _spawn_npc(faction: ShipState.Faction) -> void:
 			carry(s, 0, Barrel.FOG)
 			s.slots = 1
 		elif tier > 1 and rng.randf() < 0.6:
-			carry(s, 0, [Barrel.EXPLOSIVE, Barrel.FIRE, Barrel.REPAIR, Barrel.RAM][rng.randi_range(0, 3)])
+			carry(s, 0, [Barrel.EXPLOSIVE, Barrel.FIRE, Barrel.REPAIR, Barrel.RAM, Barrel.WHIRL][rng.randi_range(0, 4)])
 			s.slots = 1
 		return
 
@@ -685,7 +687,7 @@ func _light(b: Dictionary) -> void:
 		var at: Vector2 = b.pos + (b.dir as Vector2).orthogonal() * along
 		if map.height_at(at) >= 0.0:
 			continue
-		zones.append({ id = _next_id, kind = kind, follow = follow, owner = b.owner, pirate = thrower.faction == ShipState.Faction.PIRATE, pos = at, prev = at, radius = LINE_RADIUS if line else float(b.radius), left = life, power = b.dmg })
+		zones.append({ id = _next_id, kind = kind, follow = follow, owner = b.owner, pirate = thrower.faction == ShipState.Faction.PIRATE, pos = at, prev = at, radius = LINE_RADIUS if line else float(b.radius), left = life, power = b.dmg, age = 0.0 })
 		_next_id += 1
 
 ## Whether any part of the hull is in the patch.
@@ -712,21 +714,26 @@ func _zones(dt: float) -> void:
 	for i in range(zones.size() - 1, -1, -1):
 		var z := zones[i]
 		z.left -= dt
+		z.age = float(z.get("age", 9.0)) + dt
 		z.prev = z.pos
 		var leader: ShipState = ships.get(z.get("follow", 0))
 		if leader != null and leader.alive:
 			z.pos = (z.pos as Vector2).move_toward(leader.pos, FOLLOW * dt)
-		elif z.kind != "repair":
+		elif z.kind == "fire" or z.kind == "fog":
 			z.pos += Vector2.from_angle(wind_to) * wind_strength * DRIFT * dt
+		if z.kind != "whirl" and leader == null:
+			z.pos += Wonders.current(self, z.pos) * dt
 		if z.left <= 0.0 or z.kind == "fire" and map.height_at(z.pos) > 0.0:
 			zones.remove_at(i)
 	for s: ShipState in ships.values():
 		s.mending = false
 		if not s.alive:
 			continue
+		if not s.stricken:
+			Wonders.carry(self, s, dt)
 		var mend := 0.0
 		for z in zones:
-			if z.kind == "fog" or not _touches(s, z):
+			if z.kind == "fog" or z.kind == "whirl" or not _touches(s, z):
 				continue
 			if z.kind == "fire": # knows no friends, not even who threw it
 				s.burn = BURN_AFTER
@@ -747,16 +754,18 @@ func _zones(dt: float) -> void:
 ## Whether one ship can make out another. Fog hides whatever is in it or behind it, both
 ## ways, except from close by.
 func can_see(a: ShipState, b: ShipState) -> bool:
+	if b.ghost and a.pos.distance_to(b.pos) > Wonders.GHOST_SEEN:
+		return false
 	for z in zones:
 		if z.kind == "fog" and Geometry2D.get_closest_point_to_segment(z.pos, a.pos, b.pos).distance_to(z.pos) < float(z.radius):
 			return a.pos.distance_to(b.pos) - (float(a.def.length) + float(b.def.length)) * 0.25 < SEE_CLOSE
 	return true
 
-## Whether sailing straight between two points means crossing a fire. A fire the ship is
+## Whether sailing straight between two points means crossing a fire or a whirlpool. One the ship is
 ## already in does not count: straight on is as good a way out as any.
-func fire_between(a: Vector2, b: Vector2, room: float) -> bool:
+func danger_between(a: Vector2, b: Vector2, room: float) -> bool:
 	for z in zones:
-		if z.kind == "fire" and a.distance_to(z.pos) > float(z.radius) + room:
+		if z.kind in ["fire", "whirl"] and a.distance_to(z.pos) > float(z.radius) + room:
 			if Geometry2D.get_closest_point_to_segment(z.pos, a, b).distance_to(z.pos) < float(z.radius) + room:
 				return true
 	return false
@@ -794,6 +803,7 @@ func _sink(s: ShipState) -> void:
 	if killer != null and s.since_hit < 20.0 and not killer.ai:
 		killer.xp += xp
 		Towns.judge(self, killer, s, betrayed)
+	Wonders.settle(self, s)
 	events.append({ type = "sink", ship = s.id, pos = s.pos, by = s.last_hit_by, xp = xp })
 	if s.ai and (not betrayed or killer.ai):
 		Salvage.leave_wreck(self, s)
@@ -811,6 +821,7 @@ func _crates(dt: float) -> void:
 	for i in range(crates.size() - 1, -1, -1):
 		var c := crates[i]
 		c.life -= dt
+		c.pos += Wonders.current(self, c.pos) * dt
 		var taken := false
 		for s: ShipState in ships.values():
 			if s.alive and not s.ai and (c.good == "" or s.cargo_used() < int(s.def.cargo)):
@@ -833,6 +844,7 @@ func _trade_winds() -> void:
 	var tick := roundi(time / TICK)
 	if tick % 30 != 0:
 		return
+	Wonders.step(self)
 	var second := tick / 30
 	for port in map.ports:
 		Market.fade(port, 1.0, storm)
@@ -864,7 +876,7 @@ func _cleanup() -> void:
 ## No captain has a contract about this guest, or is near enough to see it vanish.
 func _forgotten(s: ShipState) -> bool:
 	for o: ShipState in ships.values():
-		if not o.ai and (s.id in [o.contract.get("ship", 0), o.contract.get("guard", 0)] or o.pos.distance_to(s.pos) < 320.0):
+		if not o.ai and (s.id in [o.rival, o.contract.get("ship", 0), o.contract.get("guard", 0)] or o.pos.distance_to(s.pos) < 320.0):
 			return false
 	return true
 
@@ -991,7 +1003,8 @@ func grant(s: ShipState, gold: int, xp: int) -> void:
 func respawn(s: ShipState) -> void:
 	var port := map.nearest_port(s.pos)
 	var lost := int(s.gold * 0.15)
-	Salvage.leave_own(self, s, lost)
+	var robbed := Wonders.rob(self, s, lost) if s.since_hit < 20.0 else 0
+	Salvage.leave_own(self, s, lost - robbed)
 	s.setup(s.def.id)
 	s.gold -= lost
 	s.cargo.clear()

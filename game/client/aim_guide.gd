@@ -79,7 +79,7 @@ func update(sim: SimWorld, p: ShipState, views: Dictionary, zoom: float, cursor:
 			_show(_mortar, at, Vector2.RIGHT, Vector2(0.0, p.def.mortar.radius), Color(FIRE, 0.95) if p.ability_cd <= 0.0 else Color(PALE, 0.45), 0.22)
 
 static func barrel_paint(kind: int) -> Color:
-	return [FIRE, FIRE, MEND, PALE, FIRE][kind]
+	return [FIRE, FIRE, MEND, PALE, FIRE, RIM][kind]
 
 func _show(n: MeshInstance3D, at: Vector2, dir: Vector2, size: Vector2, paint: Color, fill: float) -> void:
 	n.visible = true

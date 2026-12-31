@@ -231,7 +231,7 @@ func run() -> void:
 		print("input: Esc opens the menu %s, world waits %s, Esc closes and sails on %s" % [opened, paused, not g.hud.menu_open() and p.pos != stood])
 	if want("barrels"):
 		refit("wayfarer"); place(Vector2(-60, 20), 0.3); p.in_sail = 2; p.speed = 8.0; sky(10.0, 0.0)
-		p.in_guns_free = false; p.slots = 2; p.barrels = [0, 1, 2, 3, 4] as Array[int]
+		p.in_guns_free = false; p.slots = 2; p.barrels = [0, 1, 2, 3, 4, 5] as Array[int]
 		var chaser := foe("resolve", -p.forward() * 46.0, 0.3); chaser.in_sail = 2; chaser.speed = 8.0
 		g.rig.set_view(1.9, 46, 110); await wait(0.6)
 		await point(p.pos - p.forward() * 40.0); await press(KEY_1, true); await snap("barrel_aim")
@@ -249,7 +249,7 @@ func run() -> void:
 		p.in_guns_free = true; chaser.alive = false
 	if want("patches"):
 		refit("valiant"); place(Vector2(-60, 20), 0.3); p.in_sail = 1; p.speed = 4.0; sky(10.0, 0.0)
-		p.slots = 3; p.barrels = [2, 3, 1, 0, 4] as Array[int]; p.hp = float(p.def.hp) * 0.4; p.in_guns_free = false
+		p.slots = 3; p.barrels = [2, 3, 1, 0, 4, 5] as Array[int]; p.hp = float(p.def.hp) * 0.4; p.in_guns_free = false
 		var hunter := foe("resolve", Vector2(14, 52), 0.3); hunter.in_sail = 1; hunter.speed = 4.0
 		g.rig.set_view(0.6 + PI, 50, 125); await wait(0.6)
 		await key(KEY_1, 0.08); await wait(1.6); await snap("repair")
@@ -270,7 +270,7 @@ func run() -> void:
 		p.in_guns_free = true; hunter.alive = false; g.sim.zones.clear()
 	if want("ram"):
 		refit("tempest"); place(Vector2(-60, 20), 0.3); p.in_sail = 3; p.speed = 11.0; sky(10.0, 0.0)
-		p.barrels = [4, 0, 1, 2, 3] as Array[int]; p.in_guns_free = false
+		p.barrels = [4, 0, 1, 2, 3, 5] as Array[int]; p.in_guns_free = false
 		var prey := foe("resolve", p.forward() * 62.0, 0.3 + PI / 2.0)
 		g.rig.set_view(1.2, 48, 120); await wait(0.4)
 		await press(KEY_1, true); await snap("ram_aim")
@@ -289,7 +289,7 @@ func run() -> void:
 		p.in_guns_free = true
 	if want("anchor"):
 		refit("resolve"); place(Vector2(-60, 20), 0.3); g.sim.grant_gear(p); p.in_sail = 3; p.speed = 11.0; sky(10.0, 0.0)
-		p.gear = { Bow = "bow_anchor", Charm = "fire_chain" }; p.refit(); p.barrels = [1, 0, 2, 3, 4] as Array[int]
+		p.gear = { Bow = "bow_anchor", Charm = "fire_chain" }; p.refit(); p.barrels = [1, 0, 2, 3, 4, 5] as Array[int]
 		g.rig.set_view(0.6, 50, 110); await wait(0.4)
 		var from: float = p.heading
 		await press(KEY_D, true); await press(KEY_SPACE, true); await wait(0.9); await snap("anchor")
@@ -383,6 +383,32 @@ func run() -> void:
 		await ui("Pay the fine  %d g" % Towns.fine(p))
 		print("input: the fine can be paid %s" % (not p.outlaw()))
 		await ui("Gear"); await snap("town_gear"); g.hud.toggle_port()
+	if want("whirl"):
+		p.contract = {}; p.setup("resolve"); g.views[p.id].rebuild(); p.slots = 2; p.barrels = [5, 0, 1, 2, 3, 4] as Array[int]
+		place(Vector2(-60, 20), 0.3); p.in_sail = 0; p.speed = 0.0; sky(10.0, 0.0); p.in_guns_free = false
+		var caught := foe("wayfarer", Vector2(8, 46), 0.3)
+		g.rig.set_view(0.6 + PI, 52, 115); await wait(0.6)
+		var from := caught.heading
+		await key(KEY_1, 0.05); await wait(3.2); await snap("whirl")
+		print("input: a tap throws a whirlpool %s, the enemy is turned %s" % [p.barrel_cd[5] > 0.0, absf(angle_difference(from, caught.heading)) > 0.3])
+		caught.alive = false; g.sim.zones.clear()
+		p.rival = foe("resolve", Vector2(90, 90), 0.0).id; g.sim.ships[p.rival].captain = "Black Meg"
+		Wonders.add_whirl(g.sim, p.pos + Vector2(10, 52), 30.0); sky(13.0, 1.0)
+		await wait(2.5); await snap("whirl_storm")
+		g.sim.ships[p.rival].alive = false; p.rival = 0; g.sim.zones.clear()
+	if want("ghost"):
+		p.setup("resolve"); place(Vector2(-20, 60), 0.3); p.in_sail = 0; p.speed = 0.0; sky(23.0, 1.0); g.sim.ghost_done = false
+		g.rig.set_view(0.6 + PI, 50, 115)
+		await wait(1.3)
+		for s: ShipState in g.sim.ships.values():
+			if s.ghost:
+				s.pos = p.pos + Vector2(12, 48); s.prev_pos = s.pos; s.heading = 0.4
+				await wait(1.2); await snap("ghost")
+				g.sim.zones.clear() # it hides in its own fog
+				print("input: the ghost ship comes %s" % g.sim.can_see(p, s))
+		sky(5.5, 0.0); await wait(1.5)
+		Wonders._add(g.sim, "fog", p.pos + Vector2(20, 60), Wonders.BANK_RADIUS, 40.0, 0.0)
+		await wait(7.0); await snap("dawn_fog")
 	if want("big"):
 		refit("colossus"); place(Vector2(-60, 20), 0.3); p.in_sail = 3; p.speed = 7.0
 		foe("majesty", Vector2(20, 50), 0.3, ShipState.Faction.PLAYER).in_sail = 3
@@ -395,6 +421,7 @@ func run() -> void:
 		g.rig.set_view(0.9, 48, 90)
 		await wait(0.7)
 		for fogs in [0, 3]:
+			if fogs: Wonders.add_whirl(g.sim, p.pos + Vector2(30, 30), 20.0)
 			for i in fogs:
 				g.sim.zones.append({ id = 90000 + i, kind = "fog", owner = p.id, pirate = false, pos = p.pos + Vector2(i * 14, 10), prev = p.pos, radius = 22.0, left = 10.0, power = 0.0 })
 			await wait(0.6)

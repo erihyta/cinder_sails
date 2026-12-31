@@ -14,13 +14,14 @@ const RED := Color(0.90, 0.33, 0.25)
 const GREEN := Color(0.45, 0.78, 0.45)
 const ABILITY_NAMES := { press_sail = "Press Sail", rapid_fire = "Rapid Fire", repair_crew = "Repair Crew", brace = "Brace", mortar = "Mortar" }
 
-const BARREL_SHORT: Array[String] = ["Blast", "Fire", "Repair", "Fog", "Ram"]
+const BARREL_SHORT: Array[String] = ["Blast", "Fire", "Repair", "Fog", "Ram", "Whirl"]
 const BARREL_ABOUT: Array[String] = [
 	"Blows up where it lands: heavy damage, shoves ships and clears fog.",
 	"Burning patch that drifts downwind. Hurts everyone, you too.",
 	"Patch that mends you and your friends while inside, and puts out fire.",
 	"Nobody can aim into it, out of it or through it, except from close by.",
-	"Four seconds of half as much speed again, with little rudder. A ram with it does double damage; hit nobody and your sails shiver."]
+	"Four seconds of half as much speed again, with little rudder. A ram with it does double damage; hit nobody and your sails shiver.",
+	"Pulls ships in and turns them, small ones most, you too. Run with it along the rim for speed."]
 
 var game: Node3D
 var _map_tex: ImageTexture
@@ -131,7 +132,10 @@ func _draw() -> void:
 	_captain_card(Vector2(22, 22))
 	_wind_rose(Vector2(size.x - 104, 112), 72.0)
 	_contract_card(Vector2(22, 208))
-	_sketch(Vector2(22, 208 if game.player.contract.is_empty() else 292))
+	var below := 208.0 if game.player.contract.is_empty() else 292.0
+	if _rival_card(Vector2(22, below)):
+		below += 84.0
+	_sketch(Vector2(22, below) if below < 300.0 else Vector2(364, 22)) # clear of the touch buttons
 	if not game.touch:
 		_minimap(Rect2(size.x - 242, size.y - 242, 220, 220))
 	_gunnery(Vector2(size.x * 0.5, size.y - 74))
@@ -175,6 +179,15 @@ func _captain_card(o: Vector2) -> void:
 	_bar(Rect2(o + Vector2(0, 98), Vector2(294, 8)), 1.0 if to == from else float(p.xp - from) / (to - from), Color(0.42, 0.68, 0.90))
 	_text(o + Vector2(0, 126), "Captain, tier %d" % tier, 17, PAPER)
 	_text(o + Vector2(294, 126), "%d / %d XP" % [p.xp, to], 17, DIM, MEDIUM, 1.0)
+
+func _rival_card(o: Vector2) -> bool:
+	var r: ShipState = game.sim.ships.get(game.player.rival)
+	if r == null:
+		return false
+	_card(Rect2(o, Vector2(330, 74)))
+	_text(o + Vector2(18, 30), "%s has your cargo" % r.captain, 18, RED.lightened(0.25), BOLD)
+	_text(o + Vector2(18, 56), "%d m   ·   tier %d   ·   %d gold bounty" % [roundi(r.pos.distance_to(game.player.pos)), r.def.tier, Wonders.bounty(r)], 17, PAPER)
+	return true
 
 ## A piece of coast without a name. The treasure is at the cross.
 func _sketch(o: Vector2) -> void:
@@ -230,6 +243,11 @@ func _wind_rose(c: Vector2, r: float) -> void:
 		var g: Vector2 = on_screen.call((Contracts.goal(game.sim, p.contract) - p.pos).angle())
 		var tip := c + g * (r + 8.0)
 		draw_colored_polygon(PackedVector2Array([tip + g * 9.0, tip + g.orthogonal() * 9.0 - g * 7.0, tip - g.orthogonal() * 9.0 - g * 7.0]), GREEN)
+	var rival: ShipState = game.sim.ships.get(p.rival)
+	if rival != null:
+		var g: Vector2 = on_screen.call((rival.pos - p.pos).angle())
+		var tip := c + g * (r + 8.0)
+		draw_colored_polygon(PackedVector2Array([tip + g * 9.0, tip + g.orthogonal() * 9.0 - g * 7.0, tip - g.orthogonal() * 9.0 - g * 7.0]), RED)
 	# Our hull.
 	var h: Vector2 = on_screen.call(p.heading)
 	var s := h.orthogonal()
@@ -310,6 +328,15 @@ func _minimap(r: Rect2) -> void:
 		if s == p or not s.alive or p.hostile_to(s) and not game.sim.can_see(p, s) or absf(d.x) > r.size.x * 0.5 - 4 or absf(d.y) > r.size.y * 0.5 - 4:
 			continue
 		draw_circle(c + d, 3.5, RED if p.hostile_to(s) else Color(0.70, 0.90, 0.75))
+	for z: Dictionary in game.sim.zones:
+		var d: Vector2 = (z.pos - p.pos) * k
+		if z.kind == "whirl" and absf(d.x) < r.size.x * 0.5 - 8 and absf(d.y) < r.size.y * 0.5 - 8:
+			draw_arc(c + d, 5.0, 0, TAU * 0.8, 14, Color(0.75, 0.95, 1.0), 2.0, true)
+			draw_circle(c + d, 1.5, Color(0.75, 0.95, 1.0))
+	var rival: ShipState = game.sim.ships.get(p.rival)
+	if rival != null:
+		var edge := r.size * 0.5 - Vector2(8, 8)
+		draw_arc(c + ((rival.pos - p.pos) * k).clamp(-edge, edge), 7.0, 0, TAU, 20, RED, 2.5, true)
 	if not p.contract.is_empty():
 		var lim := r.size * 0.5 - Vector2(8, 8)
 		draw_arc(c + ((Contracts.goal(game.sim, p.contract) - p.pos) * k).clamp(-lim, lim), 7.0, 0, TAU, 20, GREEN, 2.5, true)
@@ -335,6 +362,8 @@ func _ship_tags() -> void:
 		_text(c - Vector2(0, 6), "%s  T%d" % [s.def.name if s.captain == "" else s.captain, s.def.tier], 16, RED.lightened(0.25) if hostile else PAPER, BOLD, 0.5)
 		if s.id == game.player.in_target:
 			_text(c - Vector2(0, 26), "TARGET   %d m" % roundi(s.pos.distance_to(game.player.pos)), 17, GOLD, BOLD, 0.5)
+		elif s.id == game.player.rival:
+			_text(c - Vector2(0, 26), "HAS YOUR CARGO", 17, RED.lightened(0.25), BOLD, 0.5)
 		elif s.id == game.player.contract.get("ship", 0):
 			_text(c - Vector2(0, 26), { escort = "ESCORT", hunt = "WANTED", help = "NEEDS REPAIR", raid = "PRIZE" }[game.player.contract.kind], 17, GREEN, BOLD, 0.5)
 		_bar(Rect2(c - Vector2(34, 0), Vector2(68, 6)), s.hp / float(s.def.hp), RED if hostile else GREEN)

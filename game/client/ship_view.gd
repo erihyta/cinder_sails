@@ -47,9 +47,9 @@ func setup(s: ShipState, o: Ocean) -> void:
 	_foam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_foam.extra_cull_margin = 4.0
 	add_child(_foam)
-	if s.faction == ShipState.Faction.PLAYER:
+	if s.faction == ShipState.Faction.PLAYER or s.ghost:
 		_lamp = OmniLight3D.new()
-		_lamp.light_color = Color(1.0, 0.70, 0.36)
+		_lamp.light_color = Color(0.35, 1.0, 0.75) if s.ghost else Color(1.0, 0.70, 0.36)
 		_tilt.add_child(_lamp)
 	rebuild()
 
@@ -65,6 +65,8 @@ func rebuild() -> void:
 	var paint: Dictionary = PAINT[state.faction]
 	if state.black:
 		paint = paint.merged({ flag = Color(0.05, 0.05, 0.06), device = Color(0.05, 0.05, 0.06, 0.9), index = 2 }, true)
+	if state.ghost:
+		paint = paint.merged({ canvas = Color(0.62, 0.95, 0.84), flag = Color(0.75, 1.0, 0.92) }, true)
 	model = ShipBuilder.build(state.def, paint)
 	_tilt.add_child(model.root)
 	_tilt.position = Vector3.ZERO

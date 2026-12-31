@@ -28,7 +28,7 @@ const ITEMS := {
 	master_gunner = { place = "Officer", name = "Master gunner", text = "guns swing %d%% wider", how = "more", stat = "traverse", by = [10, 15, 20] },
 	carpenter = { place = "Officer", name = "Carpenter", text = "mends %d%% of the hull a minute, even in a fight", how = "is", stat = "mend", by = [8, 12, 16] },
 	quartermaster = { place = "Officer", name = "Quartermaster", text = "+%d%% hold", how = "more", stat = "cargo", by = [10, 15, 20] },
-	alchemist = { place = "Officer", name = "Alchemist", text = "fire, fog and repair last %d%% longer", how = "is", stat = "brew", by = [15, 22, 30] },
+	alchemist = { place = "Officer", name = "Alchemist", text = "patches on the water last %d%% longer", how = "is", stat = "brew", by = [15, 22, 30] },
 	fog_bell = { place = "Charm", name = "Fog bell", text = "your fog follows your ship", how = "is", stat = "fog_follows", by = [100] },
 	fire_chain = { place = "Charm", name = "Fire chain", text = "fire barrels burn in a line", how = "is", stat = "fire_line", by = [100] },
 	sea_glass = { place = "Charm", name = "Sea glass", text = "your ship puts out the fires it sails through", how = "is", stat = "douses", by = [100] },

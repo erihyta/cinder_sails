@@ -46,7 +46,15 @@ static func leave_wreck(w: SimWorld, s: ShipState) -> void:
 	w._next_id += 1
 	for g: String in s.cargo: # the other half floats
 		wreck.cargo[g] = int(s.cargo[g]) / 2
-	if w.trade_rng.randf() < 0.12:
+	for g: String in s.loot.get("cargo", {}): # what it took off a captain
+		wreck.cargo[g] = int(wreck.cargo.get(g, 0)) + int(s.loot.cargo[g])
+	wreck.gold += int(s.loot.get("gold", 0))
+	if not s.loot.is_empty():
+		wreck.left = OWN_WRECK_LIFE
+	if s.ghost:
+		_prize(w, wreck, 1, true)
+		wreck.gold += 300
+	elif w.trade_rng.randf() < 0.12:
 		_prize(w, wreck, 1 if tier < 3 else 2, false)
 	w.wrecks.append(wreck)
 

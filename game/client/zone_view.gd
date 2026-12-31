@@ -27,7 +27,7 @@ func setup(z: Dictionary, ocean: Ocean) -> void:
 	plane.subdivide_width = 19
 	plane.subdivide_depth = 19
 	_sheet.mesh = plane
-	_sheet.material_override = Look.fire if kind == "fire" else Look.calm
+	_sheet.material_override = { fire = Look.fire, whirl = Look.whirl }.get(kind, Look.calm)
 	_sheet.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_sheet.extra_cull_margin = 4.0
 	_sheet.set_instance_shader_parameter("seed", fmod(float(z.id) * 0.37, 1.0))
@@ -69,12 +69,13 @@ func _make_fog(z: Dictionary) -> void:
 	var quad := QuadMesh.new()
 	quad.size = Vector2(2, 2)
 	quad.material = Look.fog
-	var n := 14 if low else 34
+	var n := int((14 if low else 34) * pow(_radius / 22.0, 1.2)) # the big banks of the dawn
+	var big := pow(_radius / 22.0, 0.4)
 	_bits = _swarm(quad, n)
 	for i in n: # a golden-angle spiral covers the disc evenly
 		var out := sqrt((i + 0.5) / n)
 		var p := Vector2.from_angle(i * 2.39996 + z.id) * out * _radius * 0.84
-		var size := (8.5 if low else 6.5) * rng.randf_range(0.85, 1.2) * lerpf(1.15, 0.8, out)
+		var size := (8.5 if low else 6.5) * rng.randf_range(0.85, 1.2) * lerpf(1.15, 0.8, out) * big
 		_bits.multimesh.set_instance_transform(i, Transform3D(Basis().scaled(Vector3.ONE * size), Vector3(p.x, rng.randf_range(2.0, 6.5) * lerpf(1.2, 0.6, out), p.y)))
 		_bits.multimesh.set_instance_custom_data(i, Color(rng.randf(), rng.randf(), rng.randf(), rng.randf()))
 
@@ -104,7 +105,7 @@ func update(z: Dictionary, alpha: float, delta: float, ocean: Ocean, eye: Vector
 	_age += delta
 	_at = (z.prev as Vector2).lerp(z.pos, alpha)
 	position = Vector3(_at.x, 0, _at.y)
-	var heat := smoothstep(0.0, 0.35, _age) * smoothstep(0.0, 1.2, float(z.left))
+	var heat := smoothstep(0.0, 1.2 if kind == "whirl" else (6.0 if z.owner == 0 else 0.35), _age) * smoothstep(0.0, 1.2, float(z.left))
 	_sheet.set_instance_shader_parameter("heat", heat)
 	match kind:
 		"fire":

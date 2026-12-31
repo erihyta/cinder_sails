@@ -19,12 +19,13 @@ var anchor := false
 var dive := false
 var _finds: Array[MultiMeshInstance3D] = [] ## bottles, wrecks
 var _glint := 0.0
+var _fog_told := 0.0
 var cursor := Vector2.INF ## the mouse on the sea; INF on touchscreens
 var aiming_mortar := false
 var aiming_barrel := -1 ## index into SimWorld.BARRELS while the key of its slot is held
 var _barrel_for := 0.0 ## seconds it has been held
 var _barrel_off := false ## called off: ignore the keys until they are let go
-const BARREL_TINT: Array[Color] = [Color(1, 1, 1), Color(1.0, 0.62, 0.35), Color(0.55, 1.35, 0.75), Color(1.2, 1.9, 3.2)]
+const BARREL_TINT: Array[Color] = [Color(1, 1, 1), Color(1.0, 0.62, 0.35), Color(0.55, 1.35, 0.75), Color(1.2, 1.9, 3.2), Color(1, 1, 1), Color(0.35, 1.0, 1.7)]
 const TAP := 0.2 ## a shorter press throws without aiming
 var _right_at := Vector2.INF
 var _barrels: MultiMeshInstance3D
@@ -77,6 +78,7 @@ func _ready() -> void:
 	guide.setup(ocean, air)
 	ocean.share_seabed(Look.fire)
 	ocean.share_seabed(Look.calm)
+	ocean.share_seabed(Look.whirl)
 	ZoneView.low = low
 	add_child(land)
 	land.build(sim.map, low)
@@ -131,7 +133,7 @@ func _process(delta: float) -> void:
 	if not player.alive and player.dead_time > 5.0:
 		sim.respawn(player)
 		rig.jump()
-		hud.toast("Towed back to port. Your cargo and 15% of your gold lie in the wreck for five minutes.")
+		hud.toast("Towed back to port. What is left of your cargo and 15% of your gold lies in the wreck for five minutes.")
 	_saved += delta
 	if _saved > 15.0:
 		_save_captain()
@@ -289,6 +291,22 @@ func _drain_events() -> void:
 			"town":
 				land.show_level(e.port, e.level)
 				hud.toast("%s has grown to level %d" % [sim.map.ports[e.port].name, e.level])
+			"whirl":
+				if e.ship == player.id: hud.toast("The storm has opened a whirlpool. Run with its stream, not into it")
+			"dawn_fog":
+				if e.ship == player.id and sim.time > _fog_told:
+					_fog_told = sim.time + 300.0
+					hud.toast("Fog banks drift in with the dawn. A good place to hide")
+			"ghost":
+				if e.ship == player.id: hud.toast("A pale light on the water, where no ship should be...")
+			"vanish":
+				if near:
+					Fx.play("dust", _on_sea(e.pos, 2.0), 5.0)
+					hud.toast("The Pale Lady is gone, as if she had never been")
+			"robbed":
+				if e.ship == player.id: hud.toast("%s took half your cargo. Find them and take it back!" % e.name)
+			"revenge":
+				if e.ship == player.id: hud.toast("%s is sunk!   +%d gold bounty   ·   your goods lie in the wreck" % [e.name, e.gold] if e.gold > 0 else "%s was sunk by others. Your goods lie in the wreck" % e.name)
 			"watched":
 				if e.ship == player.id: hud.toast("A patrol is looking at you. Get away or hide!")
 			"bottle":

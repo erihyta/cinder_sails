@@ -42,9 +42,9 @@ var sail_hp := 1.0 ## 0..1
 var gun_clock := 0.0 ## seconds of loading done; runs double under Rapid Fire
 var ready_at: Array = [[], []] ## per side (0 port, 1 starboard), per gun stern to bow: gun_clock when loaded
 var ability_cd := 0.0
-var barrels: Array[int] = [0, 1, 2, 3, 4] ## every kind in the captain's order; the first `slots` are aboard
+var barrels: Array[int] = [0, 1, 2, 3, 4, 5] ## every kind in the captain's order; the first `slots` are aboard
 var slots := 0
-var barrel_cd: Array[float] = [0.0, 0.0, 0.0, 0.0, 0.0] ## per entry of SimWorld.BARRELS
+var barrel_cd: Array[float] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0] ## per entry of SimWorld.BARRELS
 var mending := false ## lies in a friendly repair patch
 var dash := 0.0 ## seconds of Ramming Speed left
 var shiver := 0.0 ## seconds the sails shiver after a dash that hit nobody
@@ -69,6 +69,7 @@ var standing: Array[float] = [0.0, 0.0] ## with the League and the Free Captains
 var black := false ## the black flag is up
 var chart := {} ## sketch out of a bottle, see Salvage
 var dive := 0.0 ## 0..1, how far the divers are
+var rival := 0 ## the pirate who sank this captain last, while they are afloat
 var contract := {} ## see Contracts, empty for none
 var gear := {} ## place -> item fitted
 var gear_owned := {} ## item -> grade 1..3
@@ -78,6 +79,8 @@ var ai := false
 var ai_goal := Vector2.INF
 var errand := -1 ## number of the port a merchant is bound for
 var guest := false ## here for a contract only, not replaced when it goes
+var ghost := false ## The Pale Lady: honours no flag, hard to make out
+var loot := {} ## {gold, cargo} taken off a captain; goes into its wreck
 var stricken := false ## a wreck waiting for help: lies still, mends only by repair barrels
 var ai_target := 0
 var ai_think := 0.0
@@ -150,7 +153,7 @@ func cargo_used() -> int:
 func hostile_to(o: ShipState) -> bool:
 	var pirate := faction == Faction.PIRATE
 	if pirate != (o.faction == Faction.PIRATE):
-		return not (o if pirate else self)._pact()
+		return ghost or o.ghost or not (o if pirate else self)._pact()
 	return not pirate and (_raids(o) or o._raids(self))
 
 func outlaw() -> bool:

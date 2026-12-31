@@ -251,6 +251,117 @@ func _salvage_tests() -> void:
 	w._sink(o); run(w, Salvage.WRECK_LIFE + 1.0)
 	check(w.wrecks.is_empty(), "wrecks break up in time")
 
+func _wonder_tests() -> void:
+	var F := ShipState.Faction
+	var sea := func() -> SimWorld:
+		var w := SimWorld.new(); w.map.heights.fill(-12.0)
+		return w
+	var pool := { kind = "whirl", owner = 0, pirate = false, follow = 0, pos = Vector2.ZERO, prev = Vector2.ZERO, radius = 20.0, power = 1.0 }
+	# Small ships are pulled in, big ones hardly.
+	var drawn := []
+	for id: String in ["kestrel", "valiant"]:
+		var w: SimWorld = sea.call()
+		var s := w.add_ship(id, F.PLAYER, Vector2(14, 0), 0.0, false)
+		w.zones.append(pool.merged({ id = 1, left = 5.0 }))
+		run(w, 2.0)
+		drawn.append(14.0 - s.pos.length())
+	check(drawn[0] > 5.0 and drawn[0] > drawn[1] * 1.6 and drawn[1] > 0.5, "a whirlpool pulls a scout %.1f m, a light frigate %.1f m" % drawn)
+	var w: SimWorld = sea.call()
+	var s := w.add_ship("wayfarer", F.PLAYER, Vector2(10, 0), 0.0, false)
+	w.zones.append(pool.merged({ id = 1, left = 30.0 }))
+	w.zones.append({ id = 2, kind = "repair", owner = s.id, pirate = false, follow = 0, pos = Vector2(15, 0), prev = Vector2.ZERO, radius = 4.0, left = 30.0, power = 0.0 })
+	w.crates.append({ id = 3, pos = Vector2(0, 17), gold = 1, good = "", n = 0, life = 90.0 })
+	run(w, 1.0)
+	check(s.heading > 0.1, "and turns it")
+	check(w.zones[1].pos.y > 2.0 and w.crates.is_empty() or w.crates[0].pos.distance_to(Vector2(0, 17)) > 2.0, "patches and crates go round with it")
+	# The worst case: the strong kind a storm makes, from near its middle, in every direction of the wind.
+	var slowest := 0.0
+	for id: String in ["kestrel", "wayfarer", "marigold", "valiant"]:
+		for turn in 6:
+			w = sea.call()
+			s = w.add_ship(id, F.PLAYER, Vector2(6, 0).rotated(turn), turn * 1.7, false)
+			w.zones.append(pool.merged({ id = 1, left = 90.0, radius = Wonders.STORM_RADIUS, power = Wonders.STORM_POWER }, true))
+			var t0 := 0.0
+			while s.pos.length() < Wonders.STORM_RADIUS and t0 < 60.0:
+				s.in_sail = 3
+				ShipAI._steer(s, w, s.pos.normalized()); w.step(); t0 += SimWorld.TICK
+			slowest = maxf(slowest, t0)
+	check(slowest < 20.0, "a captain who steers outward gets out of the strongest one, at worst after %.0f s" % slowest)
+	# Slingshot: along the rim with the stream, against the same run without a whirlpool.
+	var fast := []
+	for there: bool in [false, true]:
+		w = sea.call()
+		s = w.add_ship("wayfarer", F.PLAYER, Vector2(15, -26), PI / 2.0, false)
+		s.in_sail = 3; s.speed = 9.0; s.vel = Vector2(0, 9)
+		if there: w.zones.append(pool.merged({ id = 1, left = 30.0 }))
+		var most := 0.0
+		for i in 150:
+			w.step(); most = maxf(most, s.vel.length())
+		fast.append(most)
+	check(fast[1] > fast[0] * 1.2, "running with the stream slings a ship: %.1f instead of %.1f m/s" % [fast[1], fast[0]])
+	# Out of a barrel.
+	w = sea.call()
+	s = w.add_ship("resolve", F.PLAYER, Vector2.ZERO, 0.0, false)
+	var t := w.add_ship("wayfarer", F.PIRATE, Vector2(0, 45), 0.0, false)
+	w.carry(s, 0, SimWorld.Barrel.WHIRL); s.in_barrel = SimWorld.Barrel.WHIRL; w.step(); s.in_barrel = -1
+	run(w, 2.0)
+	check(w.zones.size() == 1 and w.zones[0].kind == "whirl" and t.hp == float(t.def.hp), "a barrel opens one; it does no damage itself")
+	run(w, 8.0)
+	check(w.zones.is_empty(), "and it closes")
+	check(w.danger_between(Vector2(-60, 0), Vector2(60, 0), 5.0) == false, "clear water")
+	w.zones.append(pool.merged({ id = 1, left = 30.0 }))
+	check(w.danger_between(Vector2(-60, 0), Vector2(60, 0), 5.0), "the computer steers round one")
+	# Storms open them, dawn brings fog.
+	w = SimWorld.new()
+	s = w.add_ship("wayfarer", F.PLAYER, open_water(w), 0.0, false)
+	w.time = 330.0; w.hour = 12.0
+	var most := 0; var apart := true
+	for i in 3000:
+		w.step(); w.events.clear()
+		most = maxi(most, w.zones.size())
+		for z in w.zones: apart = apart and z.kind == "whirl" and z.pos.distance_to(w.map.nearest_port(z.pos).pos) > 125.0
+	check(most > 0 and most <= Wonders.STORM_WHIRLS and apart, "a storm opens %d whirlpools at once, off the ports" % most)
+	w = SimWorld.new(); w.time = 0.0; w.hour = 4.9
+	s = w.add_ship("wayfarer", F.PLAYER, open_water(w), 0.0, false)
+	most = 0
+	for i in 2400: w.step(); w.events.clear(); most = maxi(most, w.zones.size())
+	check(most > 0 and most <= Wonders.BANKS and w.zones.all(func(z: Dictionary) -> bool: return z.kind == "fog"), "dawn brings %d fog banks" % most)
+	# The ghost ship.
+	w = SimWorld.new(); w.time = 330.0; w.hour = 22.0
+	s = w.add_ship("wayfarer", F.PLAYER, open_water(w), 0.0, false)
+	run(w, 1.2)
+	var ghosts := w.ships.values().filter(func(x: ShipState) -> bool: return x.ghost)
+	check(ghosts.size() == 1 and not w.can_see(s, ghosts[0]) and w.can_see(ghosts[0], s), "a ghost ship on a storm night, seen only from near")
+	s.black = true; s.in_black = true; s.standing[Towns.FREE] = 90.0
+	check(ghosts[0].hostile_to(s), "it honours no flag")
+	w.hour = 12.0; run(w, 1.2)
+	check(not w.ships.has(ghosts[0].id), "and is gone by day")
+	w.hour = 22.0; run(w, 1.2)
+	var again := w.ships.values().filter(func(x: ShipState) -> bool: return x.ghost)
+	check(again.size() == 1, "back the next night")
+	again[0].last_hit_by = s.id; w._sink(again[0])
+	check(Gear.ITEMS[w.wrecks[-1].gear].place == "Charm" and w.wrecks[-1].gold > 300, "its wreck holds a charm")
+	run(w, 9.5)
+	check(not w.ships.values().any(func(x: ShipState) -> bool: return x.ghost), "once a night is enough")
+	# How often: a day of play in seconds, counted over ten days.
+	var nights := 0; var was := false
+	w = SimWorld.new()
+	for i in 7800:
+		w.time += 1.0; w.hour = fposmod(w.hour + 24.0 / SimWorld.DAY * (2.0 if w.hour > 20.0 or w.hour < 5.0 else 0.85), 24.0)
+		w.storm = smoothstep(0.55, 0.92, 0.5 + 0.5 * sin(w.time * 0.0105 - 1.9))
+		var now := Wonders.ghost_time(w)
+		nights += int(now and not was); was = now
+	print("wonders: %d storm nights in %.0f minutes" % [nights, 7800 / 60.0])
+	# The one who sank you.
+	w = SimWorld.new()
+	s = w.add_ship("resolve", F.PLAYER, open_water(w), 0.0, false)
+	var foe := w.add_ship("resolve", F.PIRATE, open_water(w) + Vector2(60, 0), 0.0, true)
+	s.gold = 1000; s.cargo = { Rum = 20 }; s.last_hit_by = foe.id; s.since_hit = 0.0
+	w._sink(s); w.respawn(s)
+	check(s.rival == foe.id and foe.captain != "" and foe.loot.cargo.Rum == 10 and foe.loot.gold == 75 and w.wrecks[-1].cargo.Rum == 10 and s.gold == 850, "a pirate who sinks you takes half")
+	foe.last_hit_by = s.id; foe.since_hit = 0.0; w._sink(foe)
+	check(s.rival == 0 and s.gold == 850 + 200 and w.wrecks[-1].cargo.Rum == 10 and w.wrecks[-1].gold >= 75, "sinking them pays a bounty, and the goods lie in their wreck")
+
 func _init() -> void:
 	var part := OS.get_cmdline_user_args()
 	if not "fight" in part:
@@ -258,6 +369,7 @@ func _init() -> void:
 		_contract_tests()
 		_side_tests()
 		_salvage_tests()
+		_wonder_tests()
 	if not "trade" in part:
 		_fight_tests()
 	print("%d failed" % fails)
@@ -558,7 +670,7 @@ func _fight_tests() -> void:
 		var y := q.add_ship(it, ShipState.Faction.PIRATE, Vector2(30, 0) + off, turn, false)
 		x.speed = speed; x.vel = Vector2(speed, 0); x.in_sail = 3
 		if dash:
-			x.barrels = [4, 0, 1, 2, 3] as Array[int]; x.in_barrel = 4
+			x.barrels = [4, 0, 1, 2, 3, 5] as Array[int]; x.in_barrel = 4
 			y.pos.x = 55.0
 		var turned := y.heading
 		var hits := 0
@@ -584,7 +696,7 @@ func _fight_tests() -> void:
 	w.map.heights.fill(-10.0)
 	s = w.add_ship("wayfarer", ShipState.Faction.PLAYER, Vector2.ZERO, w.wind_to + PI, false)
 	pal = w.add_ship("wayfarer", ShipState.Faction.MERCHANT, Vector2(300, 0), 0.0, false)
-	s.barrels = [4, 0, 1, 2, 3] as Array[int]; s.in_barrel = 4
+	s.barrels = [4, 0, 1, 2, 3, 5] as Array[int]; s.in_barrel = 4
 	run(w, 3.0)
 	s.in_barrel = -1
 	check(s.dash > 0.0 and s.speed > float(s.def.speed) * 0.9, "Ramming Speed works against the wind too (%.1f)" % s.speed)
