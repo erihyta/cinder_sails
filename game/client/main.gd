@@ -14,18 +14,13 @@ var rig := CameraRig.new()
 var low := OS.has_feature("mobile") or OS.get_cmdline_user_args().has("low") ## phone settings
 var touch := DisplayServer.is_touchscreen_available()
 var steer := 0.0 ## from the touch controls
-var volley := false
 var ability := false
 var cursor := Vector2.INF ## the mouse on the sea; INF on touchscreens
 var aiming_mortar := false
-var aiming_guns := false
+var showing_range := false
 const PICK := 70.0 ## how close to a ship a click counts, in screen points
 const FORGET := 320.0 ## metres at which a picked target is dropped
-const HOLD := 0.18 ## seconds after which a press of the left button aims instead of picking
 var _pressed_at := Vector2.INF
-var _held_for := -1.0 ## seconds the left button has been down on the sea; -1 when up
-var _called_off := false ## this hold was called off; nothing until it is let go
-var _right_at := Vector2.INF
 var _ability_held := false
 var _taps := {} ## presses the sim has not seen yet; a frame can be shorter than a tick
 var persist := true
@@ -44,7 +39,7 @@ var _saved := 0.0
 func _enter_tree() -> void:
 	_bind("sail_up", [KEY_W]); _bind("sail_down", [KEY_S])
 	_bind("left", [KEY_A]); _bind("right", [KEY_D])
-	_bind("aim", [KEY_E]); _bind("volley", [KEY_SPACE]); _bind("hold_fire", [KEY_Q])
+	_bind("range", [KEY_E]); _bind("hold_fire", [KEY_Q])
 	_bind("ability", [KEY_SHIFT]); _bind("ammo", [KEY_R]); _bind("port", [KEY_F]); _bind("menu", [KEY_ESCAPE]); _bind("admin", [KEY_F1])
 	_bind("cam_left", [KEY_LEFT, KEY_Z]); _bind("cam_right", [KEY_RIGHT, KEY_C])
 
@@ -86,12 +81,11 @@ func _ready() -> void:
 	hud.setup(self)
 	hud.toast("W / S set sail   ·   A / D steer")
 	hud.toast("Your guns fire by themselves   ·   Click a ship to pick the target")
-	hud.toast("Hold the left button to aim a volley, let go to fire")
 
 # --- Per frame --------------------------------------------------------------
 
 func _process(delta: float) -> void:
-	_read_input(delta)
+	_read_input()
 	if not hud.menu_open(): # the world waits behind the menu
 		_acc = minf(_acc + delta, 0.2)
 	while _acc >= SimWorld.TICK:
@@ -108,7 +102,7 @@ func _process(delta: float) -> void:
 	ocean.sea_state = lerpf(0.75, 1.10, clampf(sim.wind_strength - 0.5, 0.0, 1.0)) + sim.storm * 0.55
 	ocean.advance(delta, rig.position)
 	_check_target()
-	guide.update(sim, player, views, rig.distance, cursor, aiming_guns, aiming_mortar)
+	guide.update(sim, player, views, rig.distance, cursor, showing_range, aiming_mortar)
 	air.fit_shadows(rig.sea_depths())
 	air.update(delta, sim, rig, ocean.focus())
 	land.update(air.night, player.pos)
@@ -122,19 +116,15 @@ func _process(delta: float) -> void:
 	if _saved > 15.0:
 		_save_captain()
 
-func _read_input(delta: float) -> void:
+func _read_input() -> void:
 	var busy := hud.panel_open()
 	player.in_rudder = 0.0 if busy else clampf(Input.get_axis("left", "right") + steer, -1.0, 1.0)
 	player.in_reverse = Input.is_action_pressed("sail_down") and player.in_sail == 0 and not busy
-	player.in_volley = false
 	player.in_ability = false
 	player.in_aim = Vector2.INF
 	aiming_mortar = false
-	var was_aiming := aiming_guns
-	aiming_guns = false
-	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT): _held_for = -1.0
+	showing_range = Input.is_action_pressed("range") and not busy
 	if busy:
-		_held_for = -1.0
 		_ability_held = false
 		_taps.clear()
 		return
@@ -143,23 +133,6 @@ func _read_input(delta: float) -> void:
 	if Input.is_action_just_pressed("ammo"): toggle_ammo()
 	cursor = Vector2.INF if touch else rig.sea_point(get_viewport().get_mouse_position())
 	if Input.is_action_just_pressed("hold_fire"): toggle_guns()
-
-	# The guns fire by themselves; the volley is the captain's. Space sends it at the target,
-	# holding the left button (or E) aims it and letting go fires. A right click calls it off.
-	if Input.is_action_just_pressed("volley") or volley:
-		volley = false
-		if player.volley_cd <= 0.0 and sim.volley_target(player) == null:
-			hud.toast("No target beside the ship")
-		_taps.volley = Vector2.INF
-	if not touch:
-		if _held_for >= 0.0: _held_for += delta
-		var hold := Input.is_action_pressed("aim") or _held_for > HOLD
-		aiming_guns = hold and player.alive and not _called_off
-		if was_aiming and not hold and player.alive and not _called_off: _taps.volley = cursor
-		if not hold: _called_off = false
-	if _taps.has("volley"):
-		player.in_volley = true
-		player.in_aim = _taps.volley
 
 	# The mortar shows its mark while held and fires on release; the rest act at once.
 	var held := Input.is_action_pressed("ability") or ability
@@ -173,7 +146,6 @@ func _read_input(delta: float) -> void:
 		player.in_ability = true
 		if player.def.ability == "mortar":
 			player.in_aim = _taps.ability
-			player.in_volley = false # one aim point a tick
 
 func change_sail(by: int) -> void:
 	player.in_sail = clampi(player.in_sail + by, 0, 3)
@@ -189,13 +161,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	rig.handle(event)
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT: # taps arrive here too
 		if event.pressed:
-			_pressed_at = Vector2.INF if aiming_guns or aiming_mortar else event.position
-			_held_for = 0.0
-		elif (touch or not aiming_guns and _held_for <= HOLD and not _called_off) and _pressed_at.distance_to(event.position) < 14.0:
+			_pressed_at = Vector2.INF if aiming_mortar else event.position
+		elif _pressed_at.distance_to(event.position) < 14.0:
 			_pick_target(event.position)
-	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT: # a drag turns the camera
-		if event.pressed: _right_at = event.position
-		elif aiming_guns and _right_at.distance_to(event.position) < 14.0: _called_off = true
 	if event.is_action_pressed("admin"):
 		hud.toggle_admin()
 	if event.is_action_pressed("menu"):
@@ -301,7 +269,7 @@ func _draw_swarms(alpha: float) -> void:
 		var p: Vector2 = (b.prev as Vector2).lerp(b.pos, alpha)
 		if p.distance_squared_to(player.pos) > 400.0 * 400.0: # too far to see a ball
 			continue
-		mm.set_instance_transform(n, Transform3D(Basis().scaled(Vector3.ONE * (2.4 if b.radius > 0.0 else (1.5 if b.heavy else 1.0))), Vector3(p.x, lerpf(b.prev_h, b.h, alpha), p.y)))
+		mm.set_instance_transform(n, Transform3D(Basis().scaled(Vector3.ONE * (2.4 if b.radius > 0.0 else 1.0)), Vector3(p.x, lerpf(b.prev_h, b.h, alpha), p.y)))
 		n += 1
 		if n == mm.instance_count:
 			break
@@ -427,7 +395,6 @@ func set_fullscreen(on: bool) -> void:
 func _load_settings() -> void:
 	var f := ConfigFile.new()
 	if persist and f.load(SETTINGS) == OK:
-		guide.look = clampi(int(f.get_value("view", "aim_path", guide.look)), 0, AimGuide.LOOKS.size() - 1)
 		if f.has_section_key("view", "fullscreen") and not OS.has_feature("mobile"):
 			set_fullscreen(bool(f.get_value("view", "fullscreen")))
 

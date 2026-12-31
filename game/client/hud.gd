@@ -174,20 +174,13 @@ func _wind_rose(c: Vector2, r: float) -> void:
 func _gunnery(c: Vector2) -> void:
 	var p: ShipState = game.player
 	_card(Rect2(c - Vector2(300, 82), Vector2(600, 138)))
-	_text(c + Vector2(-194, -54), "Guns free  [Q]" if p.in_guns_free else "Holding fire  [Q]", 17, PAPER if p.in_guns_free else RED.lightened(0.25), BOLD, 0.5)
-	var aimed := p.volley_cd <= 0.0
-	_text(c + Vector2(194, -54), ("Volley" if game.touch else "Volley  [hold left mouse]") if aimed else "Volley  %.0fs" % ceilf(p.volley_cd), 17, GOLD if aimed else DIM, BOLD, 0.5)
-	_bar(Rect2(c + Vector2(106, -46), Vector2(176, 5)), 1.0 - p.volley_cd / SimWorld.VOLLEY_CD, GOLD if aimed else Color(0.70, 0.56, 0.32))
-	var facing := 0.0 # the side a volley would go off from
-	if game.cursor != Vector2.INF:
-		facing = game.sim.side_towards(p, game.cursor)
-		if not game.sim.bears(p, facing, game.cursor): facing = 0.0
+	_text(c + Vector2(0, -54), "Guns free  [Q]" if p.in_guns_free else "Holding fire  [Q]", 17, PAPER if p.in_guns_free else RED.lightened(0.25), BOLD, 0.5)
 	for side in 2:
 		var way := side * 2.0 - 1.0
 		var n: int = p.def.guns
 		var full := p.loaded(way) == n
 		var x := c.x - 282 if side == 0 else c.x + 106
-		_text(Vector2(x + 88, c.y - 18), ("PORT" if side == 0 else "STARBOARD") + ("  ◄" if facing == way else ""), 17, PAPER if full else DIM, BOLD, 0.5)
+		_text(Vector2(x + 88, c.y - 18), ("PORT" if side == 0 else "STARBOARD"), 17, PAPER if full else DIM, BOLD, 0.5)
 		# One cell a gun, stern on the left; each fills as it loads.
 		var step := 176.0 / n
 		for i in n:
@@ -282,9 +275,6 @@ func toggle_menu() -> void:
 func _make_menu() -> void:
 	var rows := _dialog("Settings")
 	_menu = rows.get_meta("root")
-	_choice(rows, "Aiming path", AimGuide.LOOKS, game.guide.look, func(i: int) -> void:
-		game.guide.look = i
-		game.save_setting("aim_path", i))
 	if not OS.has_feature("mobile"): # phones are always full screen
 		var line := HBoxContainer.new()
 		rows.add_child(line)
@@ -363,19 +353,6 @@ func _give(gold: int, xp: int) -> void:
 func _count_purse() -> void:
 	var p: ShipState = game.player
 	_purse.text = "%d gold   ·   %d XP   ·   captain tier %d" % [p.gold, p.xp, ShipCatalog.tier_for_xp(p.xp)]
-
-func _choice(rows: Control, text: String, items: Array, now: int, picked: Callable) -> void:
-	var line := HBoxContainer.new()
-	rows.add_child(line)
-	_label(line, text, 21, PAPER, true)
-	var pick := OptionButton.new()
-	pick.focus_mode = Control.FOCUS_NONE
-	pick.custom_minimum_size = Vector2(250, 0)
-	for i in items.size():
-		pick.add_item(items[i], i)
-	pick.select(now)
-	pick.item_selected.connect(picked)
-	line.add_child(pick)
 
 # --- Port screen ------------------------------------------------------------
 
@@ -505,8 +482,7 @@ func _touch_controls() -> void:
 	add.call("►", Vector2(148, -124), bl, func() -> void: game.steer = 1.0, func() -> void: game.steer = 0.0)
 	add.call("Sail +", Vector2(24, -228), bl, func() -> void: game.change_sail(1))
 	add.call("Sail −", Vector2(148, -228), bl, func() -> void: game.change_sail(-1))
-	add.call("VOLLEY", Vector2(-136, -124), br, func() -> void: game.volley = true)
 	add.call("Ability", Vector2(-260, -124), br, func() -> void: game.ability = true, func() -> void: game.ability = false)
 	add.call("Ammo", Vector2(-136, -228), br, func() -> void: game.toggle_ammo())
-	add.call("Guns", Vector2(-384, -124), br, func() -> void: game.toggle_guns())
+	add.call("Guns", Vector2(-136, -124), br, func() -> void: game.toggle_guns())
 	add.call("Menu", Vector2(-260, -228), br, toggle_menu)

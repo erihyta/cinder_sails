@@ -54,8 +54,8 @@ func _init() -> void:
 	check(not t.alive and s.xp > 0, "sinking gives XP")
 	check(w.crates.size() == 0, "player-type wreck drops no crates")
 
-	# Auto-aim suits slow and close targets; far, fast ones need leading by hand.
-	var rate := func(dist: float, speed: float, lead: bool) -> float:
+	# Gunners lead, so a moving target is no safer than a still one until it turns.
+	var rate := func(dist: float, speed: float) -> float:
 		var hits := 0
 		for i in 12:
 			var q := SimWorld.new(i)
@@ -64,15 +64,14 @@ func _init() -> void:
 			for k in 60:
 				it.vel = Vector2(speed, 0); it.speed = speed; it.heading = 0.0; it.in_rudder = 0.0; it.in_sail = 0
 				me.in_fire_starboard = k == 0
-				if k == 0 and lead: me.in_aim = it.pos + Vector2(speed * (dist / SimWorld.BALL_SPEED + 0.12), 0)
 				q.step()
 				for e in q.events:
 					if e.type == "hit": hits += 1
 				q.events.clear()
 		return hits / (12.0 * float(ShipCatalog.by_id("wayfarer").guns))
-	var r := { still = rate.call(60.0, 0.0, false), near = rate.call(25.0, 7.0, false), fast = rate.call(65.0, 11.0, false), led = rate.call(65.0, 11.0, true) }
-	print("hit rate: auto still 60 m %.0f%%, auto slow 25 m %.0f%%, auto fast 65 m %.0f%%, led fast 65 m %.0f%%" % [r.still * 100, r.near * 100, r.fast * 100, r.led * 100])
-	check(r.still > 0.6 and r.near > 0.6 and r.fast < 0.3 and r.led > r.fast + 0.3, "auto-aim hits slow or close, aiming beats it far and fast")
+	var r := { still = rate.call(60.0, 0.0), near = rate.call(25.0, 7.0), fast = rate.call(65.0, 11.0) }
+	print("hit rate: still 60 m %.0f%%, slow 25 m %.0f%%, fast 65 m %.0f%%" % [r.still * 100, r.near * 100, r.fast * 100])
+	check(r.still > 0.6 and r.near > 0.6 and r.fast > 0.5, "gunners hit still, near and fast ships")
 	w = SimWorld.new()
 	s = w.add_ship("wayfarer", ShipState.Faction.PLAYER, open_water(w), 0.0, false)
 	t = w.add_ship("wayfarer", ShipState.Faction.PIRATE, s.pos + Vector2(40, 40), 0.0, false)
@@ -87,14 +86,7 @@ func _init() -> void:
 	check(w.auto_target(s, 1.0) == t, "and falls back to the nearest while the picked one is out of arc")
 	w.ships.erase(far_one.id)
 
-	# The drawn path must tell the truth about a target that is not moving.
 	w.map.heights.fill(-10.0)
-	t.pos = s.pos + Vector2(4, 40); t.vel = Vector2.ZERO
-	var shot := w.predict(s, 1.0, t.pos, 0.0)
-	check(shot.ship == t.id, "path ends at the ship in the way")
-	check(w.predict(s, 1.0, t.pos + Vector2(40, 0), 0.0).ship == 0, "path past a ship runs on to the water")
-	check(w.bears(s, 1.0, s.pos + Vector2(0, 50)) and not w.bears(s, 1.0, s.pos + Vector2(50, 5)) and not w.bears(s, -1.0, s.pos + Vector2(-50, -5)), "ahead and astern are blind spots")
-
 	# Guns load and bear one by one.
 	var big := w.add_ship("majesty", ShipState.Faction.PLAYER, open_water(w) + Vector2(0, -200), 0.0, false)
 	var side_guns: int = big.def.guns
@@ -117,7 +109,7 @@ func _init() -> void:
 	check(shots_fired >= side_guns * 2 and shots_fired <= side_guns * 3 + 1, "fire at will keeps the normal rate (%d shots in 20 s) %s" % [shots_fired, per_second])
 	w.ships.erase(big.id)
 
-	# Guns that fire by themselves, and the volley.
+	# Guns that fire by themselves.
 	w = SimWorld.new()
 	w.map.heights.fill(-10.0)
 	s = w.add_ship("wayfarer", ShipState.Faction.PLAYER, Vector2.ZERO, 0.0, false)
@@ -132,21 +124,6 @@ func _init() -> void:
 	s.in_guns_free = false
 	run(w, 8.0)
 	check(s.loaded(1.0) == 4, "holding fire keeps them loaded")
-	w.events.clear(); w.shots.clear()
-	var hull := t.hp
-	s.in_volley = true
-	w.step()
-	s.in_volley = false
-	run(w, 2.0)
-	var balls := w.events.filter(func(e: Dictionary) -> bool: return e.type == "cannon").size()
-	check(balls == 4 and s.loaded(1.0) == 4 and s.volley_cd > 9.0 and hull - t.hp > 60.0, "volley: %d heavy balls, %.0f damage, guns stay loaded" % [balls, hull - t.hp])
-	s.in_volley = true
-	run(w, 1.0)
-	check(w.events.filter(func(e: Dictionary) -> bool: return e.type == "cannon").size() == 4, "no second volley before it is ready")
-	s.volley_cd = 0.0; s.in_aim = Vector2(60, 0)
-	w.step()
-	check(s.volley_cd == 0.0, "a volley into the blind spot is not spent")
-	s.in_volley = false
 	w.grant(s, 500, 200); w.grant(s, -9999, 0)
 	check(s.gold == 0 and s.xp == 200, "admin grants, never below zero")
 	friend.alive = false

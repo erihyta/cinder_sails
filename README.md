@@ -15,16 +15,14 @@ Open `game/project.godot` in Godot 4.8 and press F5.
 | A / D | steer |
 | (nothing) | your guns fire by themselves at enemies in range and beside the ship |
 | Q | hold fire / let the guns fire again |
-| Space | volley at the target: a heavy broadside with its own cooldown |
-| Hold left mouse (or E) | aim the volley at the cursor: shows its path, red for guns that cannot swing that far; let go to fire |
-| Right click while aiming | call the volley off |
+| Hold E | show the range of your guns |
 | Shift | class ability (siege mortar: hold to see where it lands, release to fire) |
 | Left click a ship | your guns prefer it while it is in range and arc; click water to clear |
 | R | round shot / chain shot (chain tears sails) |
 | F | enter port: trade, repair, buy ships |
 | Right-drag, Left / Right arrows (or Z / C) | turn and tilt the camera |
 | Wheel | zoom |
-| Esc | settings (look of the aiming path, fullscreen), save and quit; the game pauses |
+| Esc | settings (fullscreen), save and quit; the game pauses |
 | F1 | admin panel: give yourself gold and XP (editor and debug builds only) |
 
 Touch buttons appear on touchscreens; start with `-- touch` to see them on a PC, and `-- low` for phone graphics settings.
