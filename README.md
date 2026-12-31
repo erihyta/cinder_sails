@@ -15,16 +15,19 @@ Open `game/project.godot` in Godot 4.8 and press F5.
 | A / D | steer |
 | (nothing) | your guns fire by themselves at enemies in range and beside the ship |
 | Q | hold fire / let the guns fire again |
-| Space | volley at the target: a heavy broadside with its own cooldown |
-| Hold left mouse (or E) | aim the volley at the cursor: shows its path, red for guns that cannot swing that far; let go to fire |
-| Right click while aiming | call the volley off |
+| 1 / 2 / 3 | use the skill in that slot. Barrels go in any direction: hold to aim, let go to throw, right click to call off. A tap throws at the enemy, or at your own ship for repair and fog. Ramming Speed: hold to see the lane ahead, let go to charge. Ships have 1 slot, 2 from tier 3, 3 from tier 5 |
+| Hold E | show the range of your guns |
 | Shift | class ability (siege mortar: hold to see where it lands, release to fire) |
 | Left click a ship | your guns prefer it while it is in range and arc; click water to clear |
 | R | round shot / chain shot (chain tears sails) |
-| F | enter port: trade, repair, buy ships |
+| B | raise or strike the black flag (merchants become prey, patrols fight you) |
+| F (hold) | dive for a wreck or treasure while lying still over it |
+| F | enter port: put your gold in the bank (safe if you sink), trade eight goods, take a contract, repair (slow and free, or at once for gold), buy a ship in place of yours, upgrade its hull, cannons, crew and sails, choose skills (explosive, fire, repair, fog and whirlpool barrels, Ramming Speed), buy and fit gear |
+| Hold Space | swing round on the bow anchor, if one is fitted |
 | Right-drag, Left / Right arrows (or Z / C) | turn and tilt the camera |
 | Wheel | zoom |
-| Esc | settings (look of the aiming path, fullscreen), save and quit; the game pauses |
+| N | throw the treasure sketch away, to be free for another bottle |
+| Esc | settings (fullscreen, damage numbers), save and quit; the game pauses |
 | F1 | admin panel: give yourself gold and XP (editor and debug builds only) |
 
 Touch buttons appear on touchscreens; start with `-- touch` to see them on a PC, and `-- low` for phone graphics settings.

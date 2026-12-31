@@ -16,6 +16,8 @@ func wait(t: float) -> void:
 	await create_timer(t).timeout
 
 func snap(name: String) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
 	await RenderingServer.frame_post_draw
 	root.get_texture().get_image().save_png(out.path_join(name + ".png"))
 
@@ -55,6 +57,16 @@ func click_ui(c: Control) -> void:
 	root.warp_mouse(c.get_global_rect().get_center()); await wait(0.1)
 	await click(0.1)
 
+## Presses the first button of the port screen with this text; by signal when there is no mouse.
+func ui(text: String) -> void:
+	for b: Button in g.hud._body.find_children("*", "Button", true, false):
+		if b.text == text:
+			if DisplayServer.get_name() == "headless": b.pressed.emit()
+			else: await click_ui(b)
+			await wait(0.2)
+			return
+	print("no button ", text)
+
 func want(n: String) -> bool:
 	return only.is_empty() or only.has(n)
 
@@ -93,35 +105,12 @@ func run() -> void:
 		var turn_ok := angle_difference(h0, p.heading) > 0.2 and p.speed > 2.0
 		var yaw0: float = g.rig.yaw
 		await key(KEY_RIGHT, 0.4)
-		await point(p.pos + p.starboard() * 40.0)
-		await press(KEY_E, true)
-		var held_ok: bool = p.volley_cd == 0.0 and g.aiming_guns
-		await point(p.pos + p.starboard() * 40.0); await press(KEY_E, false)
-		var fired := p.volley_cd > 0.0 and p.loaded(1.0) == int(p.def.guns)
-		p.volley_cd = 0.0
-		await press(KEY_E, true); await point(p.pos + p.forward() * 60.0); await press(KEY_E, false)
 		print("input: W sail %s, D steer %s, arrows camera %s" % [sail_ok, turn_ok, absf(g.rig.yaw - yaw0) > 0.2])
-		print("input: holding E waits %s, release fires the volley and leaves the guns loaded %s, blind spot spends nothing %s" % [held_ok, fired, p.volley_cd == 0.0])
-		await point(p.pos + p.starboard() * 40.0); await click(0.08)
-		var idle_ok := p.volley_cd == 0.0
-		var still: float = g.rig._want_yaw
-		await point(p.pos - p.starboard() * 40.0); await click(0.6)
-		print("input: a quick click fires nothing %s, holding the button and letting go fires %s, camera stays put %s" % [idle_ok, p.volley_cd > 0.0, g.rig._want_yaw == still])
-		p.volley_cd = 0.0
-		await point(p.pos + p.starboard() * 40.0); await button(MOUSE_BUTTON_LEFT, true, 0.4)
-		await button(MOUSE_BUTTON_RIGHT, true, 0.05); await button(MOUSE_BUTTON_RIGHT, false, 0.2)
-		var off_ok: bool = not g.aiming_guns
-		await button(MOUSE_BUTTON_LEFT, false, 0.2)
-		print("input: a right click calls it off %s" % (off_ok and p.volley_cd == 0.0))
-		await key(KEY_SPACE, 0.1)
-		var none_ok := p.volley_cd == 0.0
 		var dummy := foe("wayfarer", p.starboard() * 40.0, p.heading)
 		await key(KEY_Q, 0.05); p.setup("wayfarer"); await wait(0.5)
 		var quiet := p.loaded(1.0) == 4 and not p.in_guns_free
-		await key(KEY_SPACE, 0.1)
-		var space_ok := p.volley_cd > 0.0 and p.loaded(1.0) == 4
 		await key(KEY_Q, 0.05); await wait(0.3)
-		print("input: Space without a target keeps the volley %s, with one fires it %s, Q holds fire %s, Q again lets the guns fire %s" % [none_ok, space_ok, quiet, p.loaded(1.0) < 4])
+		print("input: Q holds fire %s, Q again lets the guns fire %s" % [quiet, p.loaded(1.0) < 4])
 		dummy.alive = false
 		p.in_sail = 2
 		await key(KEY_S, 0.1)
@@ -154,16 +143,7 @@ func run() -> void:
 		var a2 := foe("marigold", Vector2(16, -52), 0.5); a2.in_sail = 2; a2.speed = 7.0
 		g.rig.set_view(0.6, 52, 120)
 		await wait(0.6)
-		await press(KEY_E, true)
-		await point(a1.pos); await snap("aim_hit")
-		await point(p.pos + p.starboard() * 60.0 + p.forward() * 30.0); await snap("aim_water")
-		await point(p.pos + p.forward() * 50.0); await snap("aim_blind")
-		g.rig.set_view(0.6, 55, 190); await wait(0.5); await point(p.pos + p.starboard() * 60.0); await snap("aim_range"); g.rig.set_view(0.6, 52, 120); await wait(0.5)
-		refit("majesty"); await point(p.pos + p.starboard().rotated(-0.62) * 60.0); await snap("aim_part")
-		await press(KEY_E, false); await wait(0.2); await snap("aim_part_fired")
-		refit("resolve")
-		p.volley_cd = 6.0; await press(KEY_E, true); await point(a1.pos); await snap("aim_reload"); g._called_off = true; await press(KEY_E, false)
-		g.rig.set_view(1.6, 34, 90); await wait(0.6); await snap("aim_low")
+		await press(KEY_E, true); await snap("aim_range"); await press(KEY_E, false)
 		refit("anvil"); p.ability_cd = 0.0
 		g.rig.set_view(0.6, 55, 170)
 		var ev := InputEventKey.new(); ev.physical_keycode = KEY_SHIFT; ev.keycode = KEY_SHIFT; ev.pressed = true
@@ -174,17 +154,6 @@ func run() -> void:
 		await wait(0.3)
 		print("input: mortar waits for release %s, fires on release %s" % [not early, p.ability_cd > 0.0])
 		a1.alive = false; a2.alive = false
-	if want("looks"):
-		refit("majesty"); place(Vector2(-60, 20), 0.3); p.in_sail = 2; p.speed = 8.0; sky(10.0, 0.0)
-		var mark := foe("wayfarer", Vector2(4, 50), 0.3); mark.in_sail = 2; mark.speed = 8.0
-		g.rig.set_view(1.5, 55, 150); await wait(0.6)
-		await press(KEY_E, true)
-		for i in 3:
-			g.guide.look = i + 1
-			await point(p.pos + p.starboard().rotated(0.12) * 62.0); await wait(0.1); await snap("look%d_hit" % (i + 1))
-			await point(p.pos + p.starboard().rotated(-0.60) * 60.0); await wait(0.1); await snap("look%d_part" % (i + 1))
-		g._called_off = true
-		await press(KEY_E, false); mark.alive = false
 	if want("target"):
 		refit("resolve"); place(Vector2(-60, 20), 0.3); p.in_sail = 2; p.speed = 8.0; sky(10.0, 0.0)
 		var near_one := foe("wayfarer", Vector2(4, 34), 0.3); near_one.in_sail = 2; near_one.speed = 8.0
@@ -195,7 +164,7 @@ func run() -> void:
 		var picked: bool = p.in_target == far_one.id and g.sim.auto_target(p, 1.0) == far_one
 		await snap("target")
 		await point(p.pos + p.forward() * 45.0); await click(0.1)
-		print("input: click picks the far ship %s, click on water clears %s, no volley fired %s" % [picked, p.in_target == 0, p.volley_cd == 0.0])
+		print("input: click picks the far ship %s, click on water clears %s" % [picked, p.in_target == 0])
 		near_one.alive = false; far_one.alive = false
 	if want("foam"): # the collar must stream aft: compare frames
 		refit("wayfarer"); place(Vector2(-60, 20), 0.3); p.in_sail = 3; p.speed = 11.0; sky(10.0, 0.0)
@@ -222,7 +191,6 @@ func run() -> void:
 		g.rig.set_view(0.6, 50, 105)
 		await wait(1.2)
 		for s: ShipState in [a, b]: s.in_fire_port = true; s.in_fire_starboard = true
-		await point(a.pos); await click(0.3)
 		await wait(0.55); await snap("battle1")
 		await wait(0.75); await snap("battle2")
 		a.hp = 1.0
@@ -247,12 +215,7 @@ func run() -> void:
 		var opened: bool = g.hud.menu_open()
 		var stood := p.pos
 		await wait(0.5)
-		var pick: OptionButton = g.hud._menu.find_children("*", "OptionButton", true, false)[0]
-		pick.show_popup(); await wait(0.2); await snap("menu")
-		var list := pick.get_popup()
-		list.set_focused_item(2); await wait(0.1)
-		list.id_pressed.emit(2); list.hide(); pick.select(2); pick.item_selected.emit(2)
-		await wait(0.2)
+		await snap("menu")
 		var paused := p.pos == stood
 		var flip: CheckButton = g.hud._full
 		var was: bool = g.is_fullscreen()
@@ -265,7 +228,76 @@ func run() -> void:
 		print("input: fullscreen switch works ", agrees)
 		await press(KEY_ESCAPE, true); await press(KEY_ESCAPE, false)
 		await wait(0.3)
-		print("input: Esc opens the menu %s, world waits %s, dropdown sets the look %s, Esc closes and sails on %s" % [opened, paused, g.guide.look == 2, not g.hud.menu_open() and p.pos != stood])
+		print("input: Esc opens the menu %s, world waits %s, Esc closes and sails on %s" % [opened, paused, not g.hud.menu_open() and p.pos != stood])
+	if want("barrels"):
+		refit("wayfarer"); place(Vector2(-60, 20), 0.3); p.in_sail = 2; p.speed = 8.0; sky(10.0, 0.0)
+		p.in_guns_free = false; p.slots = 2; p.barrels = [0, 1, 2, 3, 4, 5] as Array[int]
+		var chaser := foe("resolve", -p.forward() * 46.0, 0.3); chaser.in_sail = 2; chaser.speed = 8.0
+		g.rig.set_view(1.9, 46, 110); await wait(0.6)
+		await point(p.pos - p.forward() * 40.0); await press(KEY_1, true); await snap("barrel_aim")
+		var waits: bool = p.barrel_cd[0] == 0.0 and g.aiming_barrel == 0
+		await button(MOUSE_BUTTON_RIGHT, true, 0.05); await button(MOUSE_BUTTON_RIGHT, false, 0.1); await press(KEY_1, false)
+		var off: bool = p.barrel_cd[0] == 0.0
+		await point(chaser.pos + chaser.vel * 1.4); await press(KEY_1, true)
+		var e := InputEventKey.new(); e.physical_keycode = KEY_1; e.keycode = KEY_1; e.pressed = false
+		Input.parse_input_event(e)
+		await wait(0.45); await snap("barrel_fly"); await wait(0.65); await snap("barrel_blast")
+		print("input: hold 1 aims %s, right click calls it off %s, letting go throws %s, hits %s" % [waits, off, p.barrel_cd[0] > 0.0, chaser.hp < float(chaser.def.hp)])
+		await key(KEY_2, 0.08); await wait(2.0); await snap("fire1")
+		print("input: a tap on 2 throws at the enemy %s, burning %s" % [p.barrel_cd[1] > 0.0, chaser.burn > 0.0])
+		sky(23.0, 0.0); await wait(1.5); await snap("fire_night"); sky(10.0, 0.0)
+		p.in_guns_free = true; chaser.alive = false
+	if want("patches"):
+		refit("valiant"); place(Vector2(-60, 20), 0.3); p.in_sail = 1; p.speed = 4.0; sky(10.0, 0.0)
+		p.slots = 3; p.barrels = [2, 3, 1, 0, 4, 5] as Array[int]; p.hp = float(p.def.hp) * 0.4; p.in_guns_free = false
+		var hunter := foe("resolve", Vector2(14, 52), 0.3); hunter.in_sail = 1; hunter.speed = 4.0
+		g.rig.set_view(0.6 + PI, 50, 125); await wait(0.6)
+		await key(KEY_1, 0.08); await wait(1.6); await snap("repair")
+		print("input: a tap on 1 mends the own ship %s" % p.mending)
+		await point(p.pos + Vector2(10, 40)); await press(KEY_2, true); await snap("fog_aim")
+		var mist: Vector2 = p.pos + Vector2(10, 40)
+		root.warp_mouse(g.rig.cam.unproject_position(Vector3(mist.x, 0, mist.y))) # again: a hand on the real mouse moves it
+		await press(KEY_2, false)
+		await wait(2.0); await snap("fog_out")
+		print("input: key 2 throws fog %s, enemy hidden %s" % [p.barrel_cd[3] > 0.0, not g.sim.can_see(p, hunter)])
+		sky(23.0, 0.0); await wait(0.5); await snap("fog_night"); sky(10.0, 0.0)
+		p.barrel_cd[3] = 0.0; g.sim.zones.clear()
+		await key(KEY_2, 0.08); await wait(2.0); await snap("fog_in")
+		if g.touch:
+			p.barrel_cd[2] = 0.0
+			await click_ui(g.hud._throws[0])
+			print("input: touch button throws %s" % (p.barrel_cd[2] > 0.0))
+		p.in_guns_free = true; hunter.alive = false; g.sim.zones.clear()
+	if want("ram"):
+		refit("tempest"); place(Vector2(-60, 20), 0.3); p.in_sail = 3; p.speed = 11.0; sky(10.0, 0.0)
+		p.barrels = [4, 0, 1, 2, 3, 5] as Array[int]; p.in_guns_free = false
+		var prey := foe("resolve", p.forward() * 62.0, 0.3 + PI / 2.0)
+		g.rig.set_view(1.2, 48, 120); await wait(0.4)
+		await press(KEY_1, true); await snap("ram_aim")
+		var poised: bool = p.dash == 0.0 and g.aiming_barrel == 4
+		var up := InputEventKey.new(); up.physical_keycode = KEY_1; up.keycode = KEY_1; up.pressed = false
+		Input.parse_input_event(up); await wait(0.6); await snap("ram_dash")
+		var going := p.dash > 0.0
+		for i in 80:
+			if prey.hp < float(prey.def.hp): break
+			await wait(0.05)
+		await wait(0.1); await snap("ram_hit")
+		print("input: hold 1 shows the lane %s, letting go charges %s, rams %s (%d damage)" % [poised, going, prey.hp < float(prey.def.hp), float(prey.def.hp) - prey.hp])
+		prey.alive = false
+		place(Vector2(-60, 20), 0.3); p.barrel_cd[4] = 0.0; await key(KEY_1, 0.08); await wait(4.6); await snap("ram_miss")
+		print("input: a tap charges at once, a miss shivers %s" % (p.shiver > 0.0))
+		p.in_guns_free = true
+	if want("anchor"):
+		refit("resolve"); place(Vector2(-60, 20), 0.3); g.sim.grant_gear(p); p.in_sail = 3; p.speed = 11.0; sky(10.0, 0.0)
+		p.gear = { Bow = "bow_anchor", Charm = "fire_chain" }; p.refit(); p.barrels = [1, 0, 2, 3, 4, 5] as Array[int]
+		g.rig.set_view(0.6, 50, 110); await wait(0.4)
+		var from: float = p.heading
+		await press(KEY_D, true); await press(KEY_SPACE, true); await wait(0.9); await snap("anchor")
+		print("input: Space swings on the anchor %s (%.1f rad)" % [p.anchored, angle_difference(from, p.heading)])
+		await press(KEY_SPACE, false); await press(KEY_D, false)
+		root.warp_mouse(g.rig.cam.unproject_position(Vector3(p.pos.x - 30, 0, p.pos.y + 20))); await press(KEY_1, true); await snap("chain_aim")
+		await press(KEY_1, false); await wait(2.0); await snap("chain")
+		p.gear = {}; p.gear_owned = {}; p.refit()
 	if want("admin"):
 		var gold: int = p.gold
 		var xp: int = p.xp
@@ -279,7 +311,171 @@ func run() -> void:
 		print("input: F1 opens the admin panel %s, buttons give gold and XP %s, Esc closes it %s" % [up, given, not g.hud.panel_open()])
 	if want("port"):
 		place(g.sim.map.ports[0].pos, 1.0); p.gold = 1200; p.xp = 200; p.in_sail = 0; p.speed = 0.0
-		await wait(0.4); g.hud.toggle_port(); await wait(0.3); await snap("port"); g.hud.toggle_port()
+		print("port: standing was %s" % [p.standing]); p.standing.fill(0.0) # it moves the prices looked for below
+		p.gear = {}; p.gear_owned = {}; p.refit()
+		await wait(0.4); g.hud.toggle_port(); await wait(0.3); await snap("port")
+		await ui("Buy max"); await snap("port_bought")
+		print("input: port sells goods %s" % (p.cargo_used() > 0 and p.gold < 1200))
+		await ui("Sell all")
+		print("input: selling back returns the gold %s" % (p.gold == 1200))
+		await ui("Contracts"); await snap("port_board"); await ui("Take")
+		print("input: port gives a contract %s" % (not p.contract.is_empty())); await snap("port_taken")
+		await ui("Call it off")
+		print("input: contract called off %s" % p.contract.is_empty())
+		await ui("Shipyard"); await snap("port_yard")
+		await ui("Skills"); await snap("port_skills"); await ui("Fog")
+		print("input: port puts fog in slot 1 %s" % (p.barrels[0] == 3))
+		await ui("Gear")
+		await ui("Buy  250 g"); await ui("Fine  450 g")
+		print("input: port sells gear %s, better grade %s" % [p.gear.get("Guns") == "long_guns", p.gear_owned.get("long_guns") == 2])
+		await snap("port_gear")
+		var saved: Dictionary = JSON.parse_string(JSON.stringify({ gear = p.gear, gear_owned = p.gear_owned }))
+		saved.gear_owned.nonsense = 2.0; saved.gear.Hull = "oak_ribs"
+		p.gear = {}; p.gear_owned = {}; g._load_gear(saved); p.refit()
+		print("input: gear survives saving %s" % (p.gear == { Guns = "long_guns" } and p.gear_owned == { long_guns = 2 }))
+		await ui("Take off")
+		print("input: gear comes off %s" % p.gear.is_empty())
+		var all: int = p.purse()
+		await ui("Bank the gold"); await snap("port_bank")
+		print("input: port banks the gold %s" % (p.gold == 0 and p.bank == all and all > 0))
+		p.bank = 0
+		g.hud.toggle_port()
+	if want("contract"):
+		for kind: String in ["hunt", "help", "escort"]:
+			var home: Dictionary = g.sim.map.ports[0]
+			place(home.pos, 1.0); p.in_sail = 0; p.speed = 0.0; g.sim.carry(p, 0, 2)
+			for i in 300:
+				home.board.clear(); home.board.append(Contracts._make(g.sim, home))
+				if home.board[0].kind == kind: break
+			var took: bool = Contracts.take(g.sim, p, home.board[0].id)
+			var o: ShipState = g.sim.ships[p.contract.ship]
+			place(o.pos + Vector2(0, 45), 0.0)
+			await wait(1.5); await snap("contract_" + kind)
+			print("input: contract %s at sea %s" % [kind, took and not p.contract.is_empty()])
+			Contracts.end(g.sim, p, false, "called off")
+	if want("salvage"):
+		p.contract = {}; p.setup("resolve"); g.views[p.id].rebuild()
+		place(Vector2(-60, 20), 0.3); p.in_sail = 0; p.speed = 0.0
+		g.sim.bottles[0].pos = p.pos + Vector2(26, 8)
+		Salvage.leave_own(g.sim, p, 80); g.sim.wrecks[-1].pos = p.pos + Vector2(-6, -12)
+		await wait(0.5); await snap("finds")
+		Input.warp_mouse(root.size * 0.5)
+		var purse: int = p.gold
+		key(KEY_F, 7.0); await wait(2.5); await snap("diving"); await wait(5.2)
+		print("input: holding F dives %s" % (p.gold >= purse + 80), "" if p.gold >= purse + 80 else "(the window must keep the focus)")
+		p.chart = Salvage.chart(g.sim)
+		place(p.chart.pos + Vector2(30, 0), 0.3); await wait(1.0); await snap("sketch")
+		await click_ui(g.hud._forget); await wait(0.3)
+		var clicked := p.chart.is_empty()
+		p.chart = Salvage.chart(g.sim); await key(KEY_N, 0.05); await wait(0.2)
+		print("input: the sketch is thrown away by click %s, by N %s" % [clicked, p.chart.is_empty()])
+	if want("upgrades"):
+		p.contract = {}; p.gear = {}; p.gear_owned = {}; p.upgrades = {}; p.setup("valiant"); g.views[p.id].rebuild()
+		place(g.sim.map.ports[0].pos, 1.0); p.gold = 6000; p.xp = 9999; p.in_sail = 0; p.speed = 0.0; sky(12.0, 0.0)
+		await wait(0.4); g.hud.toggle_port(); await wait(0.3); await ui("Upgrades"); await ui("Level 1   130 g"); await snap("upgrades")
+		print("input: port sells an upgrade %s" % (p.upgrades == { Hull = 1 }))
+		await ui("Shipyard"); await ui("900 g")
+		var asked: bool = p.def.id == "valiant"
+		await snap("give_up"); await ui("Give up 1 upgrade?")
+		print("input: the yard asks first %s, then the ship and its upgrade are gone %s" % [asked, p.def.id != "valiant" and p.upgrades.is_empty()])
+		g.hud.toggle_port()
+		place(Vector2(-20, 60), 0.3); p.in_guns_free = false; p.alive = false; g.views[p.id].visible = false
+		for i in 2: # the same ship without and with all its upgrades
+			var x := foe("valiant", Vector2(-17 + i * 34, 0), 0.3); x.ai = false; x.in_guns_free = false; x.in_sail = 3
+			if i == 1: x.upgrades = { Hull = 3, Cannons = 3, Crew = 3, Sails = 3 }
+			x.setup("valiant"); x.shield[0] *= 0.5; await wait(0.1); g.views[x.id].rebuild(); g.sim.ships[x.id].speed = 0.0
+			x.in_sail = 0
+		g.rig.set_view(0.6 + PI * 0.8, 18, 52); await wait(1.0); await snap("built")
+		p.alive = true; g.views[p.id].visible = true
+		for x: ShipState in g.sim.ships.values():
+			if x != p and x.pos.distance_to(p.pos) < 60.0: x.alive = false
+		p.upgrades = { Hull = 3, Cannons = 3 }; p.setup("valiant"); g.views[p.id].rebuild(); p.shield = [100.0, 20.0] as Array[float]
+		await wait(0.3); await snap("bars")
+		p.upgrades = {}; p.setup("resolve"); g.views[p.id].rebuild()
+	if want("looks"): # parts and a hull that are not ours
+		p.contract = {}; p.upgrades = {}; p.setup("valiant"); place(Vector2(-20, 60), 0.3); p.in_sail = 0; p.speed = 0.0; p.in_guns_free = false; sky(12.0, 0.0)
+		var bronze := StandardMaterial3D.new(); bronze.albedo_color = Color(0.85, 0.55, 0.2); bronze.metallic = 0.6; bronze.roughness = 0.35
+		var tube := CylinderMesh.new(); tube.top_radius = 0.14; tube.bottom_radius = 0.2; tube.height = 1.2; tube.material = bronze
+		var gun := Node3D.new(); var barrel := MeshInstance3D.new(); barrel.mesh = tube
+		barrel.rotation.x = PI / 2.0; barrel.position.z = 0.4; gun.add_child(barrel); barrel.owner = gun
+		var box := BoxMesh.new(); box.size = Vector3(22, 3, 5); box.material = StandardMaterial3D.new()
+		var raft := Node3D.new(); var block := MeshInstance3D.new(); block.mesh = box; block.position.y = 0.6; raft.add_child(block); block.owner = raft
+		for i in 11:
+			for side: float in [-1.0, 1.0]:
+				var m := Marker3D.new(); m.name = "Gun%d_%d" % [i, int(side)]; m.position = Vector3(7.5 - i * 1.5, 1.2, side * 2.5)
+				m.rotation.y = 0.0 if side > 0.0 else PI; raft.add_child(m); m.owner = raft
+		for part: Array in [["bronze", gun], ["raft", raft]]:
+			var pack := PackedScene.new(); pack.pack(part[1]); ShipParts.stock[part[0]] = pack; part[1].free()
+		var stats := p.def.duplicate()
+		var v: ShipView = g.views[p.id]
+		g.rig.set_view(0.6 + PI * 0.8, 18, 40)
+		v.rebuild(); await wait(1.0); await snap("look_ours")
+		var plain: int = v.model.root.find_children("*", "MeshInstance3D", true, false).size()
+		v.look = { cannon = "bronze", paint = "#1f4f3a", sails = { canvas = Color(0.75, 0.2, 0.15) } }; v.rebuild(); await wait(0.5); await snap("look_bronze")
+		var same: bool = v.model.root.find_children("*", "MeshInstance3D", true, false).size() == plain
+		v.look = { hull = "raft", cannon = "bronze" }; v.rebuild(); await wait(0.5); await snap("look_raft")
+		var row: Array = v.model.muzzles[1]
+		print("looks: no more nodes %s, guns from markers %s, numbers untouched %s" % [same, row.size() == p.def.guns and is_equal_approx(row[0].x, -7.5) and row[0].x < row[1].x and row[0].z > 2.5, stats == p.def])
+		v.look = {}; p.setup("resolve"); v.rebuild(); ShipParts.stock.clear()
+	if want("numbers"):
+		p.contract = {}; p.setup("resolve"); place(Vector2(-20, 60), 0.3); p.in_sail = 0; p.speed = 0.0; p.in_guns_free = true; sky(12.0, 0.0)
+		var one := foe("resolve", Vector2(12, 48), 0.3); one.in_guns_free = true
+		g.views[p.id].rebuild(); g.rig.set_view(0.6 + PI, 52, 130)
+		for i in 60:
+			await wait(0.1)
+			if g.hud._harm.size() > 1: break
+		await snap("numbers")
+		print("input: damage numbers show %d" % g.hud._harm.size())
+		one.alive = false
+	if want("flag"):
+		p.contract = {}; p.setup("resolve"); p.since_hit = 60.0
+		place(Vector2(-60, 20), 0.3)
+		await key(KEY_B, 0.05); await wait(0.3)
+		print("input: B raises the black flag %s" % p.black)
+		var prey := foe("marigold", Vector2(0, 45), 0.3, ShipState.Faction.MERCHANT)
+		var law := foe("resolve", Vector2(35, -40), 0.3, ShipState.Faction.PATROL); law.captain = SimWorld.PATROL_NAME
+		p.in_sail = 2; await wait(1.2); await snap("raid")
+		print("input: guns take merchants under it %s" % (prey.hp < float(prey.def.hp)))
+		p.since_hit = 60.0; await key(KEY_B, 0.05); await wait(0.3)
+		print("input: B strikes it again %s" % (not p.black))
+		prey.hp = 1.0; law.alive = false
+	if want("town"):
+		p.contract = {}
+		var home: Dictionary = g.sim.map.ports[0]
+		place(home.pos, 1.0); p.in_sail = 0; p.speed = 0.0; p.since_hit = 60.0
+		g.rig.set_view(0.7, 40, 95)
+		for level in 3:
+			home.growth = float(Towns.GROWTH[level]); await wait(1.3); await snap("town%d" % (level + 1))
+		p.standing[0] = -50.0; p.gold = 2000; g.hud.toggle_port(); await wait(0.3); await ui("Market"); await snap("outlaw")
+		await ui("Pay the fine  %d g" % Towns.fine(p))
+		print("input: the fine can be paid %s" % (not p.outlaw()))
+		await ui("Gear"); await snap("town_gear"); g.hud.toggle_port()
+	if want("whirl"):
+		p.contract = {}; p.setup("resolve"); g.views[p.id].rebuild(); p.slots = 2; p.barrels = [5, 0, 1, 2, 3, 4] as Array[int]
+		place(Vector2(-60, 20), 0.3); p.in_sail = 0; p.speed = 0.0; sky(10.0, 0.0); p.in_guns_free = false
+		var caught := foe("wayfarer", Vector2(8, 46), 0.3)
+		g.rig.set_view(0.6 + PI, 52, 115); await wait(0.6)
+		var from := caught.heading
+		await key(KEY_1, 0.05); await wait(3.2); await snap("whirl")
+		print("input: a tap throws a whirlpool %s, the enemy is turned %s" % [p.barrel_cd[5] > 0.0, absf(angle_difference(from, caught.heading)) > 0.3])
+		caught.alive = false; g.sim.zones.clear()
+		p.rival = foe("resolve", Vector2(90, 90), 0.0).id; g.sim.ships[p.rival].captain = "Black Meg"
+		Wonders.add_whirl(g.sim, p.pos + Vector2(10, 52), 30.0); sky(13.0, 1.0)
+		await wait(2.5); await snap("whirl_storm")
+		g.sim.ships[p.rival].alive = false; p.rival = 0; g.sim.zones.clear()
+	if want("ghost"):
+		p.setup("resolve"); place(Vector2(-20, 60), 0.3); p.in_sail = 0; p.speed = 0.0; sky(23.0, 1.0); g.sim.ghost_done = false
+		g.rig.set_view(0.6 + PI, 50, 115)
+		await wait(1.3)
+		for s: ShipState in g.sim.ships.values():
+			if s.ghost:
+				s.pos = p.pos + Vector2(12, 48); s.prev_pos = s.pos; s.heading = 0.4
+				await wait(1.2); await snap("ghost")
+				g.sim.zones.clear() # it hides in its own fog
+				print("input: the ghost ship comes %s" % g.sim.can_see(p, s))
+		sky(5.5, 0.0); await wait(1.5)
+		Wonders._add(g.sim, "fog", p.pos + Vector2(20, 60), Wonders.BANK_RADIUS, 40.0, 0.0)
+		await wait(7.0); await snap("dawn_fog")
 	if want("big"):
 		refit("colossus"); place(Vector2(-60, 20), 0.3); p.in_sail = 3; p.speed = 7.0
 		foe("majesty", Vector2(20, 50), 0.3, ShipState.Faction.PLAYER).in_sail = 3
@@ -291,11 +487,16 @@ func run() -> void:
 		place(Vector2(-60, 20), 0.3); p.in_sail = 3
 		g.rig.set_view(0.9, 48, 90)
 		await wait(0.7)
-		var n := 0
-		var worst := 0.0
-		var t0 := Time.get_ticks_usec(); var last := t0
-		while Time.get_ticks_usec() - t0 < 3000000:
-			await process_frame
-			var now := Time.get_ticks_usec(); worst = maxf(worst, (now - last) / 1000.0); last = now; n += 1
-		print("perf: avg %.2f ms, worst %.1f ms, %d draw calls, %dk primitives" % [3000.0 / n, worst, RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME) / 1000])
+		for fogs in [0, 3]:
+			if fogs: Wonders.add_whirl(g.sim, p.pos + Vector2(30, 30), 20.0)
+			for i in fogs:
+				g.sim.zones.append({ id = 90000 + i, kind = "fog", owner = p.id, pirate = false, pos = p.pos + Vector2(i * 14, 10), prev = p.pos, radius = 22.0, left = 10.0, power = 0.0 })
+			await wait(0.6)
+			var n := 0
+			var worst := 0.0
+			var t0 := Time.get_ticks_usec(); var last := t0
+			while Time.get_ticks_usec() - t0 < 3000000:
+				await process_frame
+				var now := Time.get_ticks_usec(); worst = maxf(worst, (now - last) / 1000.0); last = now; n += 1
+			print("perf, %d fogs: avg %.2f ms, worst %.1f ms, %d draw calls, %dk primitives" % [fogs, 3000.0 / n, worst, RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME) / 1000])
 	quit()

@@ -5,6 +5,7 @@ extends Node3D
 var _low := false
 var _rng := RandomNumberGenerator.new()
 var _lamps: Array[OmniLight3D] = []
+var _quarters: Array[Array] = [] ## by port number: the houses each level adds
 
 func build(map: WorldMap, low: bool) -> void:
 	_low = low
@@ -28,6 +29,11 @@ func build(map: WorldMap, low: bool) -> void:
 		_multimesh(meshes[k], plants[k], k != "grass", 150.0 if k in ["grass", "bush"] else 0.0)
 	for port in map.ports:
 		_town(map, port)
+
+## A town of level n shows its first n quarters.
+func show_level(port: int, level: int) -> void:
+	for i in _quarters[port].size():
+		_quarters[port][i].visible = i < level
 
 func update(night: float, near: Vector2) -> void:
 	for l in _lamps:
@@ -111,7 +117,7 @@ func _scatter(map: WorldMap, isl: Dictionary, woods: FastNoiseLite, plants: Dict
 		var slope := absf(map.height_at(p + Vector2(2, 0)) - map.height_at(p - Vector2(2, 0))) + absf(map.height_at(p + Vector2(0, 2)) - map.height_at(p - Vector2(0, 2)))
 		var clear := false
 		for port in map.ports:
-			clear = clear or p.distance_to((port.land as Vector2) - (port.dir as Vector2) * 14.0) < 27.0
+			clear = clear or p.distance_to((port.land as Vector2) - (port.dir as Vector2) * 14.0) < 31.0
 		var s := _rng.randf_range(0.75, 1.35)
 		var xf := Transform3D(Basis(Vector3.UP, _rng.randf() * TAU).scaled(Vector3(s, s * _rng.randf_range(0.85, 1.2), s)), Vector3(p.x, h - 0.1, p.y))
 		var wood := woods.get_noise_2dv(p) * 1.6 + 0.25 # > 0 in the forest
@@ -277,12 +283,22 @@ func _town(map: WorldMap, port: Dictionary) -> void:
 	var walls := [Color(0.93, 0.88, 0.76), Color(0.88, 0.72, 0.52), Color(0.80, 0.84, 0.82), Color(0.90, 0.80, 0.62)]
 	var roofs := [Color(0.72, 0.30, 0.20), Color(0.60, 0.25, 0.20), Color(0.26, 0.42, 0.50)]
 	var placed: Array[Vector2] = []
-	for i in 90:
-		if placed.size() >= 11:
-			break
-		var p: Vector2 = port.land - dir * _rng.randf_range(5, 32) + side * _rng.randf_range(-26, 26)
+	var quarters: Array[MeshInstance3D] = []
+	var main := st
+	st = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in 600:
+		if i in [150, 350]: # each quarter gets its share of tries
+			quarters.append(_quarter(st))
+			st = SurfaceTool.new()
+			st.begin(Mesh.PRIMITIVE_TRIANGLES)
+			if i == 350: # a big town has a church
+				_church(st, map, port, placed)
+		if placed.size() >= [11, 19, 29][quarters.size()]:
+			continue
+		var p: Vector2 = port.land - dir * _rng.randf_range(5, 36) + side * _rng.randf_range(-29, 29)
 		var h := map.height_at(p)
-		if h < 1.2 or h > 13.0 or placed.any(func(o: Vector2) -> bool: return o.distance_to(p) < 6.2):
+		if h < 1.2 or h > 13.0 or placed.any(func(o: Vector2) -> bool: return o.distance_to(p) < (6.2 if quarters.is_empty() else 5.6)) or p.distance_to(port.land - dir * 14.0) > 30.0:
 			continue
 		placed.append(p)
 		var facing := dir.rotated(_rng.randf_range(-0.35, 0.35))
@@ -294,6 +310,10 @@ func _town(map: WorldMap, port: Dictionary) -> void:
 			_block(st, base + Vector3(facing.x, 0, facing.y) * s.x + Vector3(-facing.y, 0, facing.x) * s.z * w + Vector3(0, 0.3, 0), Vector3(0.06, 0.42, 0.32), facing, Color(0.22, 0.26, 0.32, 0.0))
 		if s.y > 2.0: # chimney
 			_block(st, base + Vector3(-facing.y, 0, facing.x) * s.z * 0.55 + Vector3(0, s.y + s.x * 0.75, 0), Vector3(0.24, 0.75, 0.24), facing, Color(0.55, 0.42, 0.36))
+	quarters.append(_quarter(st))
+	_quarters.append(quarters)
+	st = main
+	show_level(port.number, port.level)
 	# Lighthouse on the shoulder of the harbour.
 	var lp: Vector2 = port.land + side * 17.0
 	for k in 14:
@@ -328,6 +348,30 @@ func _town(map: WorldMap, port: Dictionary) -> void:
 	tag.no_depth_test = true
 	tag.position = Vector3(port.land.x, 23.0, port.land.y)
 	add_child(tag)
+
+func _quarter(st: SurfaceTool) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = _commit(st)
+	mi.material_override = Look.solid
+	add_child(mi)
+	return mi
+
+func _church(st: SurfaceTool, map: WorldMap, port: Dictionary, placed: Array[Vector2]) -> void:
+	var dir: Vector2 = port.dir
+	for i in 200:
+		var p: Vector2 = port.land - dir * _rng.randf_range(12, 38) + dir.orthogonal() * _rng.randf_range(-22, 22)
+		var h := map.height_at(p)
+		if h < 1.4 or h > 14.0 or placed.any(func(o: Vector2) -> bool: return o.distance_to(p) < (7.5 if i < 120 else 5.8)):
+			continue
+		placed.append(p)
+		var stone := Color(0.90, 0.88, 0.82)
+		var base := Vector3(p.x, h + 1.8, p.y)
+		_block(st, base, Vector3(2.0, 2.8, 3.6), dir, stone)
+		_roof(st, base + Vector3(0, 2.8, 0), Vector3(2.3, 3.2, 3.9), dir, Color(0.26, 0.42, 0.50))
+		var tower := base + Vector3(-dir.y, 0, dir.x) * 4.2
+		_block(st, tower + Vector3(0, 2.6, 0), Vector3(1.3, 5.6, 1.3), dir, stone.darkened(0.05))
+		ShipBuilder._cylinder(st, tower + Vector3(0, 8.2, 0), tower + Vector3(0, 12.6, 0), 1.9, 0.05, Color(0.26, 0.42, 0.50), 8)
+		return
 
 func _block(st: SurfaceTool, c: Vector3, h: Vector3, dir: Vector2, col: Color) -> void:
 	var x := Vector3(dir.x, 0, dir.y) * h.x
