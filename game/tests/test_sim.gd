@@ -49,7 +49,7 @@ func _init() -> void:
 	s.in_fire_starboard = true
 	run(w, 2.0)
 	check(t.hp < float(t.def.hp) and s.hp == float(s.def.hp), "starboard broadside hits (%.0f/%d)" % [t.hp, t.def.hp])
-	check(s.reload_starboard > 0.0 and s.reload_port == 0.0, "sides reload separately")
+	check(s.loaded(1.0) == 0 and s.loaded(-1.0) == 4, "sides reload separately")
 	run(w, 90.0)
 	check(not t.alive and s.xp > 0, "sinking gives XP")
 	check(w.crates.size() == 0, "player-type wreck drops no crates")
@@ -87,6 +87,28 @@ func _init() -> void:
 	check(shot.ship == t.id, "path ends at the ship in the way")
 	check(w.predict(s, 1.0, t.pos + Vector2(40, 0), 0.0).ship == 0, "path past a ship runs on to the water")
 	check(w.bears(s, 1.0, s.pos + Vector2(0, 50)) and not w.bears(s, 1.0, s.pos + Vector2(50, 5)) and not w.bears(s, -1.0, s.pos + Vector2(-50, -5)), "ahead and astern are blind spots")
+
+	# Guns load and bear one by one.
+	var big := w.add_ship("majesty", ShipState.Faction.PLAYER, open_water(w) + Vector2(0, -200), 0.0, false)
+	var side_guns: int = big.def.guns
+	big.in_aim = big.pos + Vector2.from_angle(PI / 2.0 - 0.62) * 60.0
+	big.in_fire_starboard = true
+	w.step()
+	big.in_fire_starboard = false
+	var kept := big.loaded(1.0)
+	check(kept > 0 and kept < side_guns and big.reload_left(1.0, 0) == 0.0 and big.reload_left(1.0, side_guns - 1) > 0.0, "at the edge of the arc only the bow guns fire (%d of %d stay loaded)" % [kept, side_guns])
+	big.in_aim = big.pos + Vector2(0, 60)
+	run(w, float(big.def.reload) * 0.5)
+	big.in_fire_starboard = true
+	var per_second: Array[int] = []
+	for sec in 20:
+		w.events.clear()
+		run(w, 1.0)
+		per_second.append(w.events.filter(func(e: Dictionary) -> bool: return e.type == "cannon" and e.ship == big.id).size())
+	big.in_fire_starboard = false
+	var shots_fired: int = per_second.reduce(func(a: int, b: int) -> int: return a + b)
+	check(shots_fired >= side_guns * 2 and shots_fired <= side_guns * 3 + 1, "fire at will keeps the normal rate (%d shots in 20 s) %s" % [shots_fired, per_second])
+	w.ships.erase(big.id)
 
 	# Port side, and the mortar.
 	var a := w.add_ship("anvil", ShipState.Faction.PLAYER, open_water(w) + Vector2(0, -60), 0.0, false)

@@ -74,7 +74,7 @@ func update(sim: SimWorld, p: ShipState, views: Dictionary, zoom: float, cursor:
 	var foe_near := sim.nearest_enemy(p, reach * NEAR) != null
 	for i in 2:
 		var side := -1.0 if i == 0 else 1.0
-		var loaded := (p.reload_port if i == 0 else p.reload_starboard) <= 0.0
+		var loaded := p.loaded(side) * 2 >= int(p.def.guns) # half the side or more
 		if foe_near or guns:
 			_show(_arcs[i], view.flat_pos, p.starboard() * side, Vector2(reach, SimWorld.TRAVERSE), Color(GOLD if loaded else PALE, 0.50 if loaded else 0.20), 0.06)
 		var t := sim.auto_target(p, side)
@@ -88,24 +88,22 @@ func update(sim: SimWorld, p: ShipState, views: Dictionary, zoom: float, cursor:
 			_show(_mortar, at, Vector2.RIGHT, Vector2(0.0, p.def.mortar.radius), Color(FIRE, 0.95) if p.ability_cd <= 0.0 else Color(PALE, 0.45), 0.22)
 
 ## One ribbon a gun, ending where the ball would. Gold: loaded. Pale: still reloading.
-## Orange: runs into an enemy. Red: the cursor is in a blind spot and nothing will fire.
+## Orange: runs into an enemy. Red: this gun cannot swing that far and will not fire.
 func _draw_paths(sim: SimWorld, p: ShipState, nudge: Vector2, zoom: float, cursor: Vector2) -> void:
 	var side := sim.side_towards(p, cursor)
-	var clear := sim.bears(p, side, cursor)
-	var loaded := (p.reload_starboard if side > 0.0 else p.reload_port) <= 0.0
 	var guns: int = p.def.guns
 	var n := mini(guns, PATHS)
 	_ribbon.set_shader_parameter("width", clampf(zoom * 0.0026, 0.10, 0.45))
 	_paths.visible = true
-	_ends.visible = clear
+	_ends.visible = true
 	_paths.multimesh.visible_instance_count = n
 	_ends.multimesh.visible_instance_count = n
 	for i in n:
 		var gun := roundi(i * (guns - 1.0) / maxf(1.0, n - 1.0))
-		var shot := sim.predict(p, side, cursor, (gun + 0.5) / guns - 0.5)
+		var shot := sim.predict(p, side, cursor, sim.gun_place(p, gun))
 		var paint := BLIND
-		if clear:
-			paint = Color(PALE, 0.5) if not loaded else (FIRE if shot.ship != 0 else GOLD)
+		if shot.clear:
+			paint = Color(PALE, 0.5) if p.reload_left(side, gun) > 0.0 else (FIRE if shot.ship != 0 else GOLD)
 		paint = paint.srgb_to_linear() # instance colours are not converted for us
 		var from: Vector2 = shot.from + nudge
 		_paths.multimesh.set_instance_transform(i, Transform3D(Basis(), Vector3(from.x, 0, from.y)))
@@ -114,7 +112,7 @@ func _draw_paths(sim: SimWorld, p: ShipState, nudge: Vector2, zoom: float, curso
 		var t: float = shot.end
 		var at := from + (shot.dir as Vector2) * float(shot.dist) * t
 		var h: float = float(shot.h0) * (1.0 - t) + 4.0 * float(shot.dist) * SimWorld.BALL_ARC * t * (1.0 - t)
-		_ends.multimesh.set_instance_transform(i, Transform3D(Basis().scaled(Vector3.ONE * clampf(zoom * 0.005, 0.22, 0.8)), Vector3(at.x, h + 0.2, at.y)))
+		_ends.multimesh.set_instance_transform(i, Transform3D(Basis().scaled(Vector3.ONE * (clampf(zoom * 0.005, 0.22, 0.8) if shot.clear else 0.001)), Vector3(at.x, h + 0.2, at.y)))
 		_ends.multimesh.set_instance_color(i, paint)
 
 func _many(mesh: Mesh, custom: bool) -> MultiMeshInstance3D:
