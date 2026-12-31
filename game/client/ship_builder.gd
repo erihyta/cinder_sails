@@ -1,8 +1,9 @@
 class_name ShipBuilder
 extends RefCounted
 ## Builds a ship model from its catalog row: length, beam, gun decks, rig, paint.
-## Bow points along +X. The hull is one vertex-coloured mesh; each mast is a node
-## so its yards can be braced to the wind.
+## Bow points along +X. A hull, the parts on its mounts (see ShipParts) and the standing
+## rigging are joined into one mesh; each mast's sails are a node, so the yards can be
+## braced to the wind.
 
 const WOOD := Color(0.36, 0.22, 0.12)
 const WOOD_DARK := Color(0.20, 0.12, 0.075)
@@ -24,20 +25,21 @@ class Model:
 	var sails: Array[MeshInstance3D] = []
 	var mast_height := 0.0
 	var flag: MeshInstance3D
+	var muzzles: Array = [[], []] ## mouth of each gun, by side and from the stern
 
-## paint = {canvas, flag, device, index}
-static func build(d: Dictionary, paint: Dictionary) -> Model:
+## paint = {canvas, flag, device, index}; look = the captain's own parts and colours, see ShipParts.stock
+static func build(d: Dictionary, paint: Dictionary, look := {}) -> Model:
+	paint = paint.merged(look.get("sails", {}), true)
 	var m := Model.new()
 	m.root = Node3D.new()
-	var L: float = d.length
-	var freeboard := deck_height(d)
-	var set_: Dictionary = _meshes.get_or_add("%s %d %s" % [d.id, d.guns, d.get("built", "")], {})
+	var set_: Dictionary = _meshes.get_or_add("%s %d %s %s" % [d.id, d.guns, d.get("built", ""), look], {})
 	if set_.is_empty():
-		_bake(d, set_)
+		_bake(d.merged({ paint = look.get("paint", d.paint) }, true), look, set_)
 	m.mast_height = set_.mast_height
+	m.muzzles = set_.muzzles
 	for i in d.rig.length():
 		var yards := Node3D.new()
-		yards.position = Vector3(set_.mast_x[i], freeboard, 0)
+		yards.position = set_.masts[i]
 		m.root.add_child(yards)
 		yards.add_child(_canvas(m, set_.sails[i], paint))
 		m.masts.append(yards)
@@ -46,13 +48,12 @@ static func build(d: Dictionary, paint: Dictionary) -> Model:
 		m.root.add_child(_canvas(m, mesh, paint))
 	var hull := MeshInstance3D.new()
 	hull.mesh = set_.hull
-	hull.material_override = Look.hull
 	m.root.add_child(hull)
 	m.flag = MeshInstance3D.new()
 	m.flag.mesh = set_.flag
 	m.flag.set_surface_override_material(0, Look.sail)
 	m.flag.set_instance_shader_parameter("canvas", paint.flag)
-	m.flag.position = Vector3(-L * 0.5, freeboard + L * 0.17, 0)
+	m.flag.position = set_.flag_at
 	m.root.add_child(m.flag)
 	return m
 
@@ -68,29 +69,48 @@ static func _canvas(m: Model, mesh: ArrayMesh, paint: Dictionary) -> MeshInstanc
 	m.sails.append(mi)
 	return mi
 
-static func _bake(d: Dictionary, out: Dictionary) -> void:
+static func _bake(d: Dictionary, look: Dictionary, out: Dictionary) -> void:
 	var L: float = d.length
 	var B: float = d.beam
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	_hull(st, d, L, B)
-	_fittings(st, d, L, B)
+	var all := ShipParts.Assembly.new()
+	var where := mounts(d)
+	var shell: PackedScene = ShipParts.stock.get(look.get("hull", ""))
+	if shell != null:
+		all.add(shell)
+		where.merge(ShipParts.marked(shell), true)
+	else:
+		_hull(st, d, L, B)
+		_fittings(st, d, L, B)
+	out.muzzles = [[], []]
+	for side in 2:
+		var row: Array = where.guns[side]
+		ShipParts.put(all, "cannon", row.slice(0, int(d.guns)), d, look)
+		ShipParts.put(all, "shut", row.slice(int(d.guns)), d, look)
+		for m: Dictionary in row.slice(0, int(d.guns)):
+			out.muzzles[side].append((m.at as Transform3D) * Vector3(0, 0, ShipParts.reach(d)))
+	ShipParts.put(all, "strap", where.straps, d, look)
+	ShipParts.put(all, "figurehead", where.figureheads, d, look)
+	ShipParts.put(all, "lantern", where.lanterns, d, look)
+	out.flag_at = where.flags[0].at.origin
 	var built: Array = d.get("built", [0, 0])
-	_iron(st, d, L, B, built[0])
 	var wide := 1.0 + 0.035 * int(built[1]) # better sails are bigger
 	var y := deck_height(d)
 	var n: int = d.rig.length()
 	out.sails = []
-	out.mast_x = []
+	out.masts = []
 	out.jibs = []
 	out.mast_height = 0.0
 	# Masts from bow to stern, main mast tallest.
 	for i in n:
 		var t := (float(i) + 0.5) / n
-		var x := lerpf(L * 0.33, -L * 0.36, t) if n > 1 else L * 0.06
+		var foot_at: Vector3 = (where.masts[mini(i, where.masts.size() - 1)].at as Transform3D).origin
+		var x := foot_at.x
+		y = foot_at.y
 		var h := L * 0.86 * (1.0 - absf(t - 0.45) * 0.55) / (1.0 + 0.10 * n)
 		out.mast_height = maxf(out.mast_height, h)
-		out.mast_x.append(x)
+		out.masts.append(foot_at)
 		var kind: String = d.rig[i]
 		var r := 0.013 * L + 0.06
 		# Lower mast, then a thinner topmast doubled in front of it.
@@ -112,11 +132,13 @@ static func _bake(d: Dictionary, out: Dictionary) -> void:
 				_cylinder(st, a.lerp(top, f), b.lerp(top, f), 0.018, 0.018, ROPE, 3)
 			_cylinder(st, Vector3(x - L * 0.10, y + 0.4, side * _half_beam(clampf(0.4 + x / L, 0.0, 1.0), B) * 0.97), Vector3(x - h * 0.028, y + h * 0.98, 0), 0.02, 0.016, ROPE, 3)
 		out.sails.append(_square_sails(L, B, h, n, i == n / 2 or n == 1, wide) if kind == "s" else _fore_aft_sail(L / maxf(n, 1.6) * wide, h, kind == "l", i == n / 2))
+	y = deck_height(d)
 	out.jibs.append(_jib(L, y, out.mast_height, n, 1.0))
 	if n > 1:
 		out.jibs.append(_jib(L, y, out.mast_height, n, 0.62))
 	st.generate_normals()
-	out.hull = st.commit()
+	all.add(st.commit())
+	out.hull = all.commit()
 	out.flag = _flag(1.1 + L * 0.055)
 
 static func deck_height(d: Dictionary) -> float:
@@ -174,38 +196,39 @@ static func _hull(st: SurfaceTool, d: Dictionary, L: float, B: float) -> void:
 			var g: Vector3 = pt.call(i + 1, rows.size() - 1) * Vector3(1, 1, side)
 			var o := Vector3(0, 0, 0.11 + L * 0.004) * side
 			_quad(st, e - o, g - o, g + o, e + o, TRIM.darkened(0.12), true)
-	_guns(st, d, L, B, top, paint)
 
-static func _guns(st: SurfaceTool, d: Dictionary, L: float, B: float, top: float, paint: Color) -> void:
+## Where the loose parts go on the hull we build: guns [port, starboard] from stern to bow, with
+## a place for every gun the ship can ever have, the last ones towards the bow.
+static func mounts(d: Dictionary) -> Dictionary:
+	var L: float = d.length
+	var B: float = d.beam
 	var decks: int = d.decks
-	for g in int(d.guns):
-		var deck := g % decks
-		var per := ceili(float(d.guns) / decks)
-		var t := lerpf(0.20, 0.80, (float(g / decks) + 0.5) / per)
-		var f := 0.68 if decks == 1 else lerpf(0.34, 0.82, float(deck) / (decks - 1))
-		var y := top * f + _sheer(t, L) * f
-		var z := _half_beam(t, B) * 0.99
-		var x := (t - 0.5) * L
-		var s := 0.20 + L * 0.007
-		for side: float in [-1.0, 1.0]:
-			_box(st, Vector3(x, y, side * z), Vector3(s * 1.18, s * 1.18, 0.05), TRIM.darkened(0.1))
-			_box(st, Vector3(x, y, side * z), Vector3(s, s, 0.09), Color(0.05, 0.04, 0.04))
-			# Raised port lid.
-			var hinge := Vector3(x, y + s * 1.2, side * (z + 0.04))
-			var lip := hinge + Vector3(0, s * 0.75, side * s * 1.5)
-			for k: float in [0.0, 0.05]:
-				_quad(st, hinge + Vector3(-s, k, 0), hinge + Vector3(s, k, 0), lip + Vector3(s, k, 0), lip + Vector3(-s, k, 0), paint.lightened(0.10) if k > 0.0 else Color(0.62, 0.16, 0.12), k > 0.0)
-			_cylinder(st, Vector3(x, y, side * (z - 0.3)), Vector3(x, y + 0.03, side * (z + 0.42 + L * 0.008)), s * 0.50, s * 0.38, IRON, 7)
-			_cylinder(st, Vector3(x, y + 0.03, side * (z + 0.36 + L * 0.008)), Vector3(x, y + 0.03, side * (z + 0.46 + L * 0.008)), s * 0.50, s * 0.50, IRON, 7)
-
-## Iron straps over the planks, two more on each side for every level of the hull.
-static func _iron(st: SurfaceTool, d: Dictionary, L: float, B: float, level: int) -> void:
 	var top := deck_height(d)
-	var per := ceili(float(d.guns) / int(d.decks))
-	for k in level * 2:
-		var t := lerpf(0.20, 0.80, roundf((k + 0.5) / (level * 2) * per) / per) # between two gun ports
-		for side: float in [-1.0, 1.0]:
-			_box(st, Vector3((t - 0.5) * L, top * 0.68 + _sheer(t, L) * 0.7, side * _half_beam(t, B) * 1.0), Vector3(0.10 + L * 0.004, top * 0.25, 0.12), IRON.lightened(0.28))
+	var size := (0.20 + L * 0.007) / 0.3 # 1 for a gun port 0.6 m wide
+	var ports := maxi(int(d.get("ports", 0)), int(d.guns))
+	var per := ceili(float(ports) / decks)
+	var out := { guns = [[], []], straps = [], lanterns = [], masts = [] }
+	for side in 2:
+		var way := side * 2.0 - 1.0
+		var turn := 0.0 if side == 1 else PI
+		for g in ports:
+			var t := lerpf(0.20, 0.80, (float(g / decks) + 0.5) / per)
+			var f := 0.68 if decks == 1 else lerpf(0.34, 0.82, float(g % decks) / (decks - 1))
+			out.guns[side].append(ShipParts.mount(Vector3((t - 0.5) * L, top * f + _sheer(t, L) * f, way * _half_beam(t, B) * 0.99), turn, size))
+		# Two straps for every level of the hull, between gun ports.
+		var straps: int = d.get("built", [0, 0])[0] * 2
+		for k in straps:
+			var t := lerpf(0.20, 0.80, roundf((k + 0.5) / straps * per) / per)
+			out.straps.append(ShipParts.mount(Vector3((t - 0.5) * L, top * 0.68 + _sheer(t, L) * 0.7, way * _half_beam(t, B)), turn, size))
+	var bow := top + _sheer(1.0, L)
+	out.figureheads = [ShipParts.mount(Vector3(L * 0.505, bow * 0.62, 0), PI / 2.0, size)]
+	for k: float in ([0.0] if L < 22.0 else ([-0.6, 0.6] if L < 40.0 else [-0.7, 0.0, 0.7])):
+		out.lanterns.append(ShipParts.mount(Vector3(-L * 0.525, top + _sheer(0.0, L) + 0.35 + L * 0.014, k * _half_beam(0.0, B) * 0.86), 0.0, size))
+	var n: int = d.rig.length()
+	for i in n: # bow to stern
+		out.masts.append(ShipParts.mount(Vector3(lerpf(L * 0.33, -L * 0.36, (float(i) + 0.5) / n) if n > 1 else L * 0.06, top, 0)))
+	out.flags = [ShipParts.mount(Vector3(-L * 0.5, top + L * 0.17, 0))]
+	return out
 
 ## Everything standing on or hung from the hull.
 static func _fittings(st: SurfaceTool, d: Dictionary, L: float, B: float) -> void:
@@ -218,7 +241,6 @@ static func _fittings(st: SurfaceTool, d: Dictionary, L: float, B: float) -> voi
 	var bow := top + _sheer(1.0, L)
 	_cylinder(st, Vector3(L * 0.40, bow + 0.1, 0), Vector3(L * 0.60, bow + L * 0.055, 0), 0.010 * L + 0.05, 0.007 * L + 0.04, WOOD, 7)
 	_cylinder(st, Vector3(L * 0.56, bow + L * 0.047, 0), Vector3(L * 0.72, bow + L * 0.10, 0), 0.005 * L + 0.04, 0.03, WOOD.lightened(0.08), 6)
-	_cylinder(st, Vector3(L * 0.505, bow * 0.62, 0), Vector3(L * 0.555, bow * 0.95, 0), 0.05 + L * 0.004, 0.10 + L * 0.008, TRIM, 7)
 	for side: float in [-1.0, 1.0]:
 		_cylinder(st, Vector3(L * 0.44, bow * 0.86, side * _half_beam(0.93, B)), Vector3(L * 0.55, bow * 0.80, 0), 0.05, 0.05, TRIM, 4)
 		# Anchor at the cathead.
@@ -237,14 +259,8 @@ static func _fittings(st: SurfaceTool, d: Dictionary, L: float, B: float) -> voi
 		_box(st, Vector3(x, y + 0.24 + L * 0.008, 0), Vector3(0.09, 0.05, tz), TRIM)
 		for w in n:
 			_box(st, Vector3(x, y, (float(w) + 0.5 - n * 0.5) / n * tz * 1.9), Vector3(0.05, 0.20 + L * 0.007, tz / n * 0.70), LAMP)
-	# Taffrail and stern lanterns.
+	# Taffrail and flagstaff.
 	_box(st, Vector3(-L * 0.515, stern_y + rail, 0), Vector3(0.10, 0.10, tz), TRIM)
-	for k: float in ([0.0] if L < 22.0 else ([-0.6, 0.6] if L < 40.0 else [-0.7, 0.0, 0.7])):
-		var at := Vector3(-L * 0.525, stern_y + rail, k * tz)
-		var s := 0.13 + L * 0.0045
-		_cylinder(st, at, at + Vector3(0, s * 1.6, 0), 0.05, 0.05, IRON, 4)
-		_cylinder(st, at + Vector3(0, s * 1.6, 0), at + Vector3(0, s * 4.0, 0), s * 0.8, s, LAMP, 6)
-		_cylinder(st, at + Vector3(0, s * 4.0, 0), at + Vector3(0, s * 5.0, 0), s * 1.25, 0.03, TRIM, 6)
 	_cylinder(st, Vector3(-L * 0.5, stern_y, 0), Vector3(-L * 0.5, top + L * 0.18 + 0.9, 0), 0.05, 0.03, WOOD, 5)
 	_box(st, Vector3(-L * 0.52, top * 0.28, 0), Vector3(L * 0.020, top * 0.55, 0.09), WOOD_DARK)
 	# Quarterdeck front with doors, rail and steps; wheel.

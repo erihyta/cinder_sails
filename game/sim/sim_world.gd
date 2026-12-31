@@ -428,7 +428,7 @@ func _fire_side(s: ShipState, side: float, aim: Vector2, target: int) -> void:
 		wait += minf(0.07, 0.8 / n) # guns that go together roll along the side
 		# No two crews load alike, so fire at will soon turns from volleys into steady fire.
 		ready[i] = s.gun_clock + t + float(s.def.reload) * rng.randf_range(1.0 - CREW, 1.0 + CREW)
-		_queue.append({ t = t, ship = s.id, side = side, along = gun_place(s, i), aim = aim, target = target, ammo = s.in_ammo })
+		_queue.append({ t = t, ship = s.id, side = side, gun = i, along = gun_place(s, i), aim = aim, target = target, ammo = s.in_ammo })
 
 ## Where a gun stands along its side, -0.5 stern .. 0.5 bow.
 func gun_place(s: ShipState, gun: int) -> float:
@@ -498,7 +498,7 @@ func _fire_queue(dt: float) -> void:
 		var dist := clampf(lay.y * rng.randf_range(0.94, 1.06), 14.0, s.def.range)
 		var height := _muzzle_height(s)
 		_shoot(s, from, dir, dist, BALL_SPEED, height, dist * BALL_ARC, s.def.ball, 0.0, int(q.ammo))
-		events.append({ type = "cannon", ship = s.id, pos = from, dir = dir, height = height })
+		events.append({ type = "cannon", ship = s.id, side = int(q.side > 0.0), gun = q.gun, pos = from, dir = dir, height = height })
 
 func _fire_mortar(s: ShipState) -> void:
 	var m: Dictionary = s.def.mortar

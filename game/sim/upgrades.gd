@@ -56,6 +56,7 @@ static func fit(d: Dictionary, levels: Dictionary) -> void:
 	d.hp = float(d.hp) * (1.0 + 0.03 * hull)
 	d.ball = float(d.ball) * (1.0 + 0.02 * guns)
 	d.range = float(d.range) * (1.0 + 0.02 * guns)
+	d.ports = int(d.guns) + top(d.tier) / 3 # gun ports on each side, some of them shut
 	d.guns = int(d.guns) + guns / 3
 	d.reload = float(d.reload) * (1.0 - 0.02 * crew)
 	d.haste = 1.0 - 0.04 * crew

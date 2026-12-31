@@ -14,6 +14,7 @@ const WAKE_COLS := 7
 var state: ShipState
 var ocean: Ocean
 var model: ShipBuilder.Model
+var look := {} ## the captain's own parts and colours, see ShipParts.stock; rebuild() after a change
 var flat_pos := Vector2.ZERO
 var _tilt: Node3D
 var _fire: Node3D
@@ -67,7 +68,7 @@ func rebuild() -> void:
 		paint = paint.merged({ flag = Color(0.05, 0.05, 0.06), device = Color(0.05, 0.05, 0.06, 0.9), index = 2 }, true)
 	if state.ghost:
 		paint = paint.merged({ canvas = Color(0.62, 0.95, 0.84), flag = Color(0.75, 1.0, 0.92) }, true)
-	model = ShipBuilder.build(state.def, paint)
+	model = ShipBuilder.build(state.def, paint, look)
 	_tilt.add_child(model.root)
 	_tilt.position = Vector3.ZERO
 	_trail.clear()
@@ -85,6 +86,13 @@ func rebuild() -> void:
 	if _lamp != null:
 		_lamp.position = Vector3(-float(state.def.length) * 0.5, ShipBuilder.deck_height(state.def) + 2.5, 0)
 		_lamp.omni_range = 9.0 + float(state.def.length) * 0.6
+
+## Where the mouth of a gun is now. side 0 port, 1 starboard; guns count from the stern.
+func muzzle(side: int, gun: int) -> Vector3:
+	var row: Array = model.muzzles[side]
+	if row.is_empty(): # a hull scene without gun markers on this side
+		return _tilt.global_transform * Vector3(0, ShipBuilder.deck_height(state.def), 0)
+	return _tilt.global_transform * (row[mini(gun, row.size() - 1)] as Vector3)
 
 func kick(side: float) -> void:
 	_recoil += side * 0.018

@@ -311,6 +311,7 @@ func run() -> void:
 		print("input: F1 opens the admin panel %s, buttons give gold and XP %s, Esc closes it %s" % [up, given, not g.hud.panel_open()])
 	if want("port"):
 		place(g.sim.map.ports[0].pos, 1.0); p.gold = 1200; p.xp = 200; p.in_sail = 0; p.speed = 0.0
+		print("port: standing was %s" % [p.standing]); p.standing.fill(0.0) # it moves the prices looked for below
 		p.gear = {}; p.gear_owned = {}; p.refit()
 		await wait(0.4); g.hud.toggle_port(); await wait(0.3); await snap("port")
 		await ui("Buy max"); await snap("port_bought")
@@ -391,6 +392,31 @@ func run() -> void:
 		p.upgrades = { Hull = 3, Cannons = 3 }; p.setup("valiant"); g.views[p.id].rebuild(); p.shield = [100.0, 20.0] as Array[float]
 		await wait(0.3); await snap("bars")
 		p.upgrades = {}; p.setup("resolve"); g.views[p.id].rebuild()
+	if want("looks"): # parts and a hull that are not ours
+		p.contract = {}; p.upgrades = {}; p.setup("valiant"); place(Vector2(-20, 60), 0.3); p.in_sail = 0; p.speed = 0.0; p.in_guns_free = false; sky(12.0, 0.0)
+		var bronze := StandardMaterial3D.new(); bronze.albedo_color = Color(0.85, 0.55, 0.2); bronze.metallic = 0.6; bronze.roughness = 0.35
+		var tube := CylinderMesh.new(); tube.top_radius = 0.14; tube.bottom_radius = 0.2; tube.height = 1.2; tube.material = bronze
+		var gun := Node3D.new(); var barrel := MeshInstance3D.new(); barrel.mesh = tube
+		barrel.rotation.x = PI / 2.0; barrel.position.z = 0.4; gun.add_child(barrel); barrel.owner = gun
+		var box := BoxMesh.new(); box.size = Vector3(22, 3, 5); box.material = StandardMaterial3D.new()
+		var raft := Node3D.new(); var block := MeshInstance3D.new(); block.mesh = box; block.position.y = 0.6; raft.add_child(block); block.owner = raft
+		for i in 11:
+			for side: float in [-1.0, 1.0]:
+				var m := Marker3D.new(); m.name = "Gun%d_%d" % [i, int(side)]; m.position = Vector3(7.5 - i * 1.5, 1.2, side * 2.5)
+				m.rotation.y = 0.0 if side > 0.0 else PI; raft.add_child(m); m.owner = raft
+		for part: Array in [["bronze", gun], ["raft", raft]]:
+			var pack := PackedScene.new(); pack.pack(part[1]); ShipParts.stock[part[0]] = pack; part[1].free()
+		var stats := p.def.duplicate()
+		var v: ShipView = g.views[p.id]
+		g.rig.set_view(0.6 + PI * 0.8, 18, 40)
+		v.rebuild(); await wait(1.0); await snap("look_ours")
+		var plain: int = v.model.root.find_children("*", "MeshInstance3D", true, false).size()
+		v.look = { cannon = "bronze", paint = "#1f4f3a", sails = { canvas = Color(0.75, 0.2, 0.15) } }; v.rebuild(); await wait(0.5); await snap("look_bronze")
+		var same: bool = v.model.root.find_children("*", "MeshInstance3D", true, false).size() == plain
+		v.look = { hull = "raft", cannon = "bronze" }; v.rebuild(); await wait(0.5); await snap("look_raft")
+		var row: Array = v.model.muzzles[1]
+		print("looks: no more nodes %s, guns from markers %s, numbers untouched %s" % [same, row.size() == p.def.guns and is_equal_approx(row[0].x, -7.5) and row[0].x < row[1].x and row[0].z > 2.5, stats == p.def])
+		v.look = {}; p.setup("resolve"); v.rebuild(); ShipParts.stock.clear()
 	if want("numbers"):
 		p.contract = {}; p.setup("resolve"); place(Vector2(-20, 60), 0.3); p.in_sail = 0; p.speed = 0.0; p.in_guns_free = true; sky(12.0, 0.0)
 		var one := foe("resolve", Vector2(12, 48), 0.3); one.in_guns_free = true

@@ -333,7 +333,7 @@ func _drain_events() -> void:
 					_save_captain()
 			"cannon":
 				if near:
-					var at := _on_sea(e.pos, float(e.height)) + Vector3(e.dir.x, 0, e.dir.y) * 2.2
+					var at: Vector3 = views[e.ship].muzzle(e.side, e.gun) + Vector3(e.dir.x, 0, e.dir.y) * 1.2
 					Fx.play("muzzle", at, 2.3, -(e.dir as Vector2).angle())
 					Fx.play("flash", at, 1.15)
 					var s: ShipState = sim.ships.get(e.ship)

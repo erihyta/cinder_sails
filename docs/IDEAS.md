@@ -12,4 +12,5 @@ Not planned, not rejected: things to rethink later.
   - Shield bars on each side, port and starboard.
   - Built (`sim/upgrades.gd`): the bank, half the gold aboard lost, ships that no longer depend on town level, the four upgrades (as many levels as the tier, at most 6), shield bars, a third of each upgrade lost by sinking from tier 3 on, the ship back with a third of its hull, slow free repair in port, gear with smaller plain numbers.
   - Open: tier 7 beside the ordinary ship, the fleet treasury, upgrades for computer captains.
+- **Cosmetic shop.** How the game earns money is undecided (2026-12-31); selling ship models and materials is likely. The groundwork is in `client/ship_parts.gd`: looks are parts on mounts, apart from the rules. Open: the shop itself, saving a captain's look and sending it to other players, sail patterns and emblems, keeping ships recognisable.
 - **Rampage.** A skill that throws an explosive at up to three enemies nearby. Left out of the skills plan for now.

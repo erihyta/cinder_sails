@@ -7,6 +7,8 @@ Decision: the game rules run in 2D and the client draws them in 3D.
 - The client sends intent only (rudder, sail notch, guns free or not, picked target, mortar aim point, ability, ammo) through the `in_*` fields of `ShipState`. AI ships use the same fields.
 - With no aim point the sim picks the target (`auto_target`) and leads it. Only the mortar takes an aim point from the player. `client/aim_guide.gd` marks the automatic targets by asking the same sim functions.
 - `ShipView` interpolates between ticks and reads one-off `events` (cannon, hit, splash, sink) for effects.
+- A ship's looks are parts on mounts. `ShipBuilder.mounts` says where guns, straps, lanterns, figurehead, masts and flag go; `ShipParts` makes the parts and joins hull and parts into one mesh with a surface per material. A gun port the ship has not bought a cannon for is shut. The sim never reads any of it.
+- A hand-made hull or part is a scene put in `ShipParts.stock` and named in `ShipView.look`. A hull is modelled without cannons: it marks their places with `Marker3D` nodes (`Gun*`, `Strap*`, `Mast*` ..., rules at the top of `client/ship_parts.gd`), on each side one for every gun the ship can ever have (`def.ports`).
 - Time of day and storms are sim state too, so all players would share the same weather; `client/atmosphere.gd` only draws them.
 - Islands are one heightfield. The sim grounds ships on it, the terrain mesh is built from it, and the water shader colours its shallows from it.
 
