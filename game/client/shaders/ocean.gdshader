@@ -5,9 +5,7 @@ render_mode specular_schlick_ggx;
 #include "waves.gdshaderinc"
 #include "clouds.gdshaderinc"
 
-uniform sampler2D seabed : filter_linear, repeat_disable; // metres, negative = deep
 uniform sampler2D wave_tex : filter_linear_mipmap_anisotropic, repeat_enable; // rg slope, b height: a baked FFT patch
-uniform float map_size = 1600.0;
 uniform vec3 deep_color : source_color = vec3(0.022, 0.235, 0.370);
 uniform vec3 mid_color : source_color = vec3(0.030, 0.400, 0.480);
 uniform vec3 shallow_color : source_color = vec3(0.12, 0.68, 0.64);
@@ -22,10 +20,6 @@ varying vec2 world_xz;
 varying float crest;
 varying vec2 wave_slope;
 
-float seabed_at(vec2 p) {
-	return textureLod(seabed, p / map_size + 0.5, 0.0).r;
-}
-
 // A chop layer: the patch turned by (c, s) and scrolled downwind. Returns slope + height.
 vec3 chop(vec2 p, vec2 cs, float size, float speed) {
 	mat2 r = mat2(vec2(cs.x, -cs.y), vec2(cs.y, cs.x));
@@ -36,7 +30,7 @@ vec3 chop(vec2 p, vec2 cs, float size, float speed) {
 void vertex() {
 	vec2 w = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
 	vec2 slope;
-	vec3 d = sea_wave(w, mix(0.35, 1.0, smoothstep(0.0, -9.0, seabed_at(w))), slope);
+	vec3 d = sea_wave(w, shoal(w), slope);
 	rest_xz = w;
 	world_xz = w + d.xz;
 	wave_slope = slope;

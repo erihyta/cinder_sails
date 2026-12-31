@@ -5,6 +5,9 @@ global uniform float sea_time;
 global uniform float sea_state; // 0 flat .. 1 normal .. 1.7 storm
 uniform vec2 sea_focus = vec2(0.0); // short waves fade with distance from here
 
+uniform sampler2D seabed : filter_linear, repeat_disable; // metres, negative = deep
+uniform float map_size = 1600.0;
+
 const int WAVES = 5;
 const vec4 WAVE[WAVES] = {
 	vec4(0.80, 0.60, 74.0, 0.62),
@@ -32,4 +35,32 @@ vec3 sea_wave(vec2 p, float amount, out vec2 slope) {
 		slope += w.xy * k * a * c;
 	}
 	return d;
+}
+
+float seabed_at(vec2 p) {
+	return textureLod(seabed, p / map_size + 0.5, 0.0).r;
+}
+
+// Waves flatten over the shallows.
+float shoal(vec2 p) {
+	return mix(0.35, 1.0, smoothstep(0.0, -9.0, seabed_at(p)));
+}
+
+// Height of the drawn surface straight above p. Waves also push water sideways,
+// so first find the point that ends up at p.
+float sea_height(vec2 p) {
+	vec2 slope;
+	vec3 d = vec3(0.0);
+	for (int i = 0; i < 3; i++) {
+		vec2 q = p - d.xz;
+		d = sea_wave(q, shoal(q), slope);
+	}
+	return d.y;
+}
+
+// View-space position for foam lying on the water at world p: exactly on the
+// surface, then nudged towards the camera so mesh facets never cut through it.
+vec3 on_water(vec2 p, mat4 view) {
+	vec3 v = (view * vec4(p.x, sea_height(p) + 0.03, p.y, 1.0)).xyz;
+	return v * (1.0 - 0.35 / max(length(v), 1.0));
 }

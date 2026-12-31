@@ -175,7 +175,7 @@ func _gunnery(c: Vector2) -> void:
 	_text(Vector2(c.x - 194, c.y + 34), "%s shot  [R]" % ("Round" if p.in_ammo == ShipState.Ammo.ROUND else "Chain"), 17, PAPER, MEDIUM, 0.5)
 	var ready_ab := p.ability_cd <= 0.0
 	var label: String = ABILITY_NAMES[p.def.ability]
-	_text(Vector2(c.x + 194, c.y + 34), label + ("  [Shift]" if ready_ab else "  %.0fs" % p.ability_cd), 17, GREEN if p.ability_time > 0.0 else (GOLD if ready_ab else DIM), BOLD, 0.5)
+	_text(Vector2(c.x + 194, c.y + 34), label + (("  [hold Shift]" if p.def.ability == "mortar" else "  [Shift]") if ready_ab else "  %.0fs" % p.ability_cd), 17, GREEN if p.ability_time > 0.0 else (GOLD if ready_ab else DIM), BOLD, 0.5)
 	# Sail setting, as canvas being let down from a yard.
 	for i in 3:
 		var set_ := p.in_sail > i

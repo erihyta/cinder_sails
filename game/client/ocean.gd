@@ -11,18 +11,27 @@ var time := 0.0
 var sea_state := 1.0
 var material := ShaderMaterial.new()
 var _snap := 16.0
+var _map: WorldMap
+var _bed: ImageTexture
 
 func setup(map: WorldMap, low_detail: bool) -> void:
 	material.shader = preload("res://client/shaders/ocean.gdshader")
 	material.set_shader_parameter("wave_tex", preload("res://client/textures/waves.png"))
-	material.set_shader_parameter("seabed", _seabed_texture(map))
-	material.set_shader_parameter("map_size", WorldMap.SIZE)
+	_map = map
+	_bed = _seabed_texture(map)
+	for m: ShaderMaterial in [material, Look.wake, Look.foam, Look.ripple]:
+		share_seabed(m)
 	var cell := 3.0 if low_detail else 2.0
 	mesh = _build_clipmap(cell, 88 if low_detail else 128)
 	_snap = cell * (1 << (LEVELS - 1))
 	material_override = material
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	extra_cull_margin = 16.0
+
+## Every material that includes waves.gdshaderinc needs this.
+func share_seabed(m: ShaderMaterial) -> void:
+	m.set_shader_parameter("seabed", _bed)
+	m.set_shader_parameter("map_size", WorldMap.SIZE)
 
 func advance(delta: float, focus: Vector3) -> void:
 	time += delta
@@ -35,13 +44,25 @@ func advance(delta: float, focus: Vector3) -> void:
 func focus() -> Vector2:
 	return Vector2(global_position.x, global_position.z)
 
+## Height of the drawn surface above p; the same sum as sea_height() in the shader.
 func height(p: Vector2) -> float:
-	var h := 0.0
+	var scale_ := sea_state * lerpf(0.35, 1.0, smoothstep(0.0, -9.0, _map.height_at(p)))
+	var q := p
+	for pass_ in 2:
+		var d := _wave(q)
+		q = p - Vector2(d.x, d.z) * scale_
+	return _wave(q).y * scale_
+
+func _wave(p: Vector2) -> Vector3:
+	var out := Vector3.ZERO
 	var dist := p.distance_to(focus())
 	for w: Vector4 in WAVES:
 		var k := TAU / w.z
-		h += w.w * (1.0 - smoothstep(w.z * 6.0, w.z * 12.0, dist)) * sin(k * (w.x * p.x + w.y * p.y) - sqrt(9.81 * k) * time * 0.8)
-	return h * sea_state
+		var a := w.w * (1.0 - smoothstep(w.z * 6.0, w.z * 12.0, dist))
+		var ph := k * (w.x * p.x + w.y * p.y) - sqrt(9.81 * k) * time * 0.8
+		var c := cos(ph) * a * 0.85
+		out += Vector3(w.x * c, sin(ph) * a, w.y * c)
+	return out
 
 ## Square rings, each with cells twice the size of the one inside it. Where a ring
 ## meets finer cells its quads get the extra edge vertices, so there are no cracks.
