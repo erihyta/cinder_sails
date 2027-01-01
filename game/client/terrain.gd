@@ -517,7 +517,8 @@ func _gulls(centre: Vector3) -> void:
 		mm.mesh = _flocks[0].multimesh.mesh
 	flock.multimesh = mm
 	flock.position = centre
-	flock.material_override = Look.solid
+	flock.material_override = Look.gull
+	flock.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(flock)
 	_flocks.append(flock)
 

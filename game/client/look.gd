@@ -4,6 +4,7 @@ extends RefCounted
 ## instance uniforms, so 20 ships still cost one material each for hull, sails, foam.
 
 static var foliage: Dictionary
+static var gull: ShaderMaterial
 static var solid: ShaderMaterial
 static var hull: ShaderMaterial
 static var terrain: ShaderMaterial
@@ -27,6 +28,7 @@ static func setup(air: Atmosphere) -> void:
 		aspen = _leaves(air, preload("res://client/trees/aspen.png"), "384e23", "889740", "baa888"),
 		pine = _leaves(air, preload("res://client/trees/pine.png"), "0f372c", "397342", "443127"),
 	}
+	gull = _make(air, preload("res://client/shaders/gull.gdshader"))
 	solid = _make(air, preload("res://client/shaders/solid.gdshader"))
 	hull = _make(air, preload("res://client/shaders/solid.gdshader"))
 	hull.set_shader_parameter("planks", 0.9)

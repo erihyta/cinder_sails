@@ -15,10 +15,6 @@ void vertex() {
 	wp = w.xz;
 	altitude = w.y;
 	float gust = sin(sea_time * 1.7 + wp.x * 0.11 + wp.y * 0.07) * 0.6 + sin(sea_time * 3.9 + wp.x * 0.5) * 0.25;
-	if (UV2.y > 0.0) {
-		float phase = sea_time + float(INSTANCE_ID) * 1.71;
-		VERTEX.y += UV2.y * sin(phase * 9.5) * smoothstep(0.1, 0.9, cos(phase * 1.22)) * 0.48;
-	}
 	VERTEX.xz += vec2(0.8, 0.5) * gust * UV2.x * 0.22;
 }
 
