@@ -59,5 +59,7 @@ void fragment() {
 			* speed * fade * (0.30 + swell.b + 0.29 * bubbles);
 	float feather = 1.0 - smoothstep(0.76, 0.98, across);
 	ALBEDO = mix(air_color * (0.38 + boil.r * 0.63), foam_color, white) * tint * cloud_light(wp);
-	ALPHA = max(white * 0.91, air) * feather;
+	// The bow already fades in above. Soften the stern strip's leading edge
+	// under the hull, including both white foam and aerated water.
+	ALPHA = max(white * 0.91, air) * feather * mix(release, 1.0, bow);
 }
