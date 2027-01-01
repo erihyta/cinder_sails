@@ -20,7 +20,6 @@ static var spray: ShaderMaterial
 static var fire: ShaderMaterial
 static var calm: ShaderMaterial
 static var fog: ShaderMaterial
-static var whirl: ShaderMaterial
 
 static func setup(air: Atmosphere) -> void:
 	foliage = {
@@ -49,7 +48,6 @@ static func setup(air: Atmosphere) -> void:
 	calm = _make(air, preload("res://client/shaders/calm_patch.gdshader"))
 	fog = _make(air, preload("res://client/shaders/fog_puff.gdshader"))
 	fog.render_priority = 2
-	whirl = _make(air, preload("res://client/shaders/whirl_patch.gdshader"))
 
 static func _make(air: Atmosphere, shader: Shader) -> ShaderMaterial:
 	var m := ShaderMaterial.new()

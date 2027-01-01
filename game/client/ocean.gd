@@ -6,6 +6,11 @@ const WAVES := [ # must match waves.gdshaderinc
 	Vector4(0.80, 0.60, 74.0, 0.62), Vector4(0.98, 0.17, 47.0, 0.40), Vector4(0.45, 0.89, 31.0, 0.27),
 	Vector4(0.99, -0.12, 19.0, 0.15), Vector4(0.20, 0.98, 13.0, 0.09)]
 const LEVELS := 4
+const MAX_WHIRLS := 16 # same capacity in waves.gdshaderinc
+
+var _surfaces: Array[ShaderMaterial] = []
+var _whirls := PackedVector4Array() # centre XZ, radius, openness
+var _count := 0
 
 var time := 0.0
 var sea_state := 1.0
@@ -17,6 +22,7 @@ var _bed: ImageTexture
 func setup(map: WorldMap, low_detail: bool) -> void:
 	material.shader = preload("res://client/shaders/ocean.gdshader")
 	material.set_shader_parameter("wave_tex", preload("res://client/textures/waves.png"))
+	_whirls.resize(MAX_WHIRLS)
 	_map = map
 	_bed = _seabed_texture(map)
 	for m: ShaderMaterial in [material, Look.wake, Look.foam, Look.ripple]:
@@ -30,8 +36,32 @@ func setup(map: WorldMap, low_detail: bool) -> void:
 
 ## Every material that includes waves.gdshaderinc needs this.
 func share_seabed(m: ShaderMaterial) -> void:
+	_surfaces.append(m)
 	m.set_shader_parameter("seabed", _bed)
 	m.set_shader_parameter("map_size", WorldMap.SIZE)
+
+## One profile for the mesh, ship buoyancy, wakes and aim guides. Whirl zones are stationary.
+func set_whirlpools(zones: Array[Dictionary], eye: Vector2) -> void:
+	if zones.is_empty() and _count == 0: return
+	var active: Array[Dictionary] = []
+	for z in zones:
+		if z.kind == "whirl": active.append(z)
+	if active.size() > MAX_WHIRLS:
+		active.sort_custom(func(a, b): return eye.distance_squared_to(a.pos) < eye.distance_squared_to(b.pos))
+	var count := mini(active.size(), MAX_WHIRLS)
+	var changed := count != _count
+	for i in count:
+		var z := active[i]
+		var open := smoothstep(0.0, 1.2, z.age) * smoothstep(0.0, 1.0, z.left)
+		var v := Vector4(z.pos.x, z.pos.y, z.radius, open)
+		if _whirls[i] != v:
+			_whirls[i] = v
+			changed = true
+	if not changed: return
+	_count = count
+	for m in _surfaces:
+		m.set_shader_parameter("whirl_count", count)
+		m.set_shader_parameter("whirls", _whirls)
 
 func advance(delta: float, around: Vector3) -> void:
 	time += delta
@@ -46,12 +76,26 @@ func focus() -> Vector2:
 
 ## Height of the drawn surface above p; the same sum as sea_height() in the shader.
 func height(p: Vector2) -> float:
-	var scale_ := sea_state * lerpf(0.35, 1.0, smoothstep(0.0, -9.0, _map.height_at(p)))
+	var depth := -_map.height_at(p)
+	var scale_ := sea_state * lerpf(0.35, 1.0, smoothstep(0.0, 9.0, depth))
+	# Strongest funnel wins at overlaps. Match whirl_at() in waves.gdshaderinc.
+	var weight := 0.0
+	var sink := 0.0
+	for i in _count:
+		var v := _whirls[i]
+		var r := p.distance_to(Vector2(v.x, v.y)) / v.z
+		var w := v.w * (1.0 - smoothstep(0.56, 1.18, r))
+		var dip := w * v.z * 0.135 / (1.0 + 14.0 * r * r)
+		if dip > sink:
+			weight = w
+			sink = dip
+	if weight == 1.0: return -sink * smoothstep(0.0, 6.0, depth)
+	scale_ *= 1.0 - weight
 	var q := p
 	for pass_ in 2:
 		var d := _wave(q)
 		q = p - Vector2(d.x, d.z) * scale_
-	return _wave(q).y * scale_
+	return _wave(q).y * scale_ - sink * smoothstep(0.0, 6.0, depth)
 
 func _wave(p: Vector2) -> Vector3:
 	var out := Vector3.ZERO

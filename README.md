@@ -61,6 +61,8 @@ flames, sparks, timber and lighting on its own. The pack adds impact bursts, cin
 
 For shorter visual checks, append `only=arrival,broadside,coast` to the last command. It captures the starting view, a volley, and Copperhook in morning light, afternoon haze and darkness. Append `low` to check the cheaper effects.
 
+Use `only=rain,squall,whirl` to check rain across camera angles, the whirlpool opening and clearing, and a ship caught in the current. The squall test checks that the center holds steady during the storm and releases after expiry.
+
 To capture a four-ship fight with two broadsides, a mortar and burning oil, run the following command with an existing output folder. Fixed frame timing keeps the camera and impacts consistent across machines.
 
     godot --fixed-fps 60 --path game --script res://tests/shots.gd -- nosave only=crossfire out=<existing folder>

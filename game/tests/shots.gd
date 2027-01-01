@@ -466,6 +466,43 @@ func run() -> void:
 		await ui("Pay the fine  %d g" % Towns.fine(p))
 		print("input: the fine can be paid %s" % (not p.outlaw()))
 		await ui("Gear"); await snap("town_gear"); g.hud.toggle_port()
+	if only.has("squall"):
+		g.hud.hide()
+		g.guide.hide()
+		refit("resolve")
+		place(Vector2(-62, 25), 0.62)
+		p.in_sail = 0
+		p.speed = 0.0
+		p.in_guns_free = false
+		g.rig.set_view(PI + 0.65, 49, 101)
+		sky(13.0, 1.0)
+		var center := p.pos + Vector2(-14, 36)
+		Wonders.add_whirl(g.sim, center, 8.0)
+		await wait(1.9)
+		var bottom: float = g.ocean.height(center)
+		await snap("squall")
+		await wait(1.4)
+		await snap("squall_b")
+		if bottom >= 0.0 or not is_equal_approx(bottom, g.ocean.height(center)):
+			push_error("Open whirlpool center moved with the swell")
+			quit(1)
+			return
+		g.rig.set_view(PI + 0.35, 28, 71)
+		await wait(1.2)
+		await snap("squall_low")
+		sky(10.0, 0.0)
+		g.rig.set_view(PI + 0.5, 68, 100)
+		await wait(1.8)
+		await snap("squall_fair")
+		await wait(2.0)
+		await snap("squall_gone")
+		if is_equal_approx(bottom, g.ocean.height(center)):
+			push_error("Expired whirlpool still deforms the ocean")
+			quit(1)
+			return
+		print("Verified a stable whirlpool center and recovery after expiry")
+		g.hud.show()
+		g.guide.show()
 	if want("whirl"):
 		p.contract = {}; p.setup("resolve"); g.views[p.id].rebuild(); p.slots = 2; p.barrels = [5, 0, 1, 2, 3, 4] as Array[int]
 		place(Vector2(-60, 20), 0.3); p.in_sail = 0; p.speed = 0.0; sky(10.0, 0.0); p.in_guns_free = false

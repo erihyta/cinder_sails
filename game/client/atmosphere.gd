@@ -67,7 +67,7 @@ func setup(low: bool) -> void:
 	var we := WorldEnvironment.new()
 	we.environment = _env
 	add_child(we)
-	_make_rain(260 if low else 700)
+	_make_rain(620 if low else 1650)
 
 ## Spend the whole shadow map on what the camera can see: `depths` is the nearest
 ## and farthest sea in view. Zoomed out or tilted low it falls back to the limit.
@@ -137,7 +137,7 @@ func update(delta: float, sim: SimWorld, rig: CameraRig, sea: Vector2) -> void:
 		m.set_shader_parameter("storm", storm)
 
 	_rain.emitting = storm > 0.25
-	_rain.visible = _rain.visible or _rain.emitting
+	_rain.visible = storm > 0.20
 	_rain.amount_ratio = clampf((storm - 0.2) * 1.3, 0.05, 1.0)
 	_aim_rain(sim.wind_to, storm, rig)
 
@@ -147,7 +147,7 @@ func _aim_rain(wind_to: float, storm: float, rig: CameraRig) -> void:
 	var size := clampf(rig.distance * 1.1, 45.0, 120.0) / RAIN_DEPTH
 	var view := rig.cam.global_basis.orthonormalized()
 	_rain.global_transform = Transform3D(view.scaled(Vector3.ONE * size), rig.cam.global_position)
-	var wind := Vector2.from_angle(wind_to) * 14.0 * storm
+	var wind := Vector2.from_angle(wind_to) * 19.0 * storm
 	var fall := view.inverse() * Vector3(wind.x, -46, wind.y).normalized()
 	var pm := _rain.process_material as ParticleProcessMaterial
 	pm.direction = fall
@@ -164,21 +164,21 @@ func _make_rain(amount: int) -> void:
 	_rain.emitting = false
 	_rain.visible = false
 	_rain.local_coords = true
+	_rain.fixed_fps = 0
+	_rain.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_rain.visibility_aabb = AABB(Vector3(-160, -120, -160), Vector3(320, 240, 320))
 	_rain.transform_align = GPUParticles3D.TRANSFORM_ALIGN_Y_TO_VELOCITY
 	var pm := ParticleProcessMaterial.new()
 	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
-	pm.spread = 1.5
+	pm.spread = 2.5
 	pm.initial_velocity_min = 46.0
 	pm.initial_velocity_max = 54.0
 	pm.gravity = Vector3.ZERO
 	_rain.process_material = pm
-	var streak := BoxMesh.new()
-	streak.size = Vector3(0.035, 1.7, 0.035)
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.albedo_color = Color(0.78, 0.88, 0.95, 0.33)
+	var streak := QuadMesh.new()
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://client/shaders/rain.gdshader")
+	track(mat)
 	streak.material = mat
 	_rain.draw_pass_1 = streak
 	add_child(_rain)

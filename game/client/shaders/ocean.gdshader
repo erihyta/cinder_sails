@@ -15,7 +15,7 @@ uniform vec3 foam_color : source_color = vec3(0.94, 0.98, 0.98);
 uniform vec3 sky_color : source_color = vec3(0.60, 0.76, 0.86);
 uniform float storm = 0.0;
 
-varying vec2 rest_xz; // where the water "is" for wave maths
+varying float whirl_mask;
 varying vec2 world_xz;
 varying float crest;
 varying vec2 wave_slope;
@@ -30,13 +30,55 @@ vec3 chop(vec2 p, vec2 cs, float size, float speed) {
 void vertex() {
 	vec2 w = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
 	vec2 slope;
-	vec3 d = sea_wave(w, shoal(w), slope);
-	rest_xz = w;
+	vec4 vortex = whirl_at(w);
+	whirl_mask = vortex.w;
+	vec3 d = sea_wave(w, shoal(w) * (1.0 - vortex.w), slope);
+	d.y -= sink_depth(vortex, w);
 	world_xz = w + d.xz;
 	wave_slope = slope;
 	crest = d.y;
 	VERTEX += d;
 	NORMAL = vec3(0.0, 1.0, 0.0);
+}
+
+// Streamers wind clockwise. Integral angular repeats keep the texture seamless.
+// Sample on world XZ after displacement so the pattern cannot travel with a crest.
+vec3 whirl_foam(vec2 q, float texels) {
+	float r = length(q);
+	// The polar texture compresses towards the throat and at distant zooms.
+	float lod = max(0.0, log2(max(texels, 0.01) * (0.92 + 0.43 / (r + 0.09))));
+	float a = atan(q.y, q.x + 0.00001);
+	float turn = a + 1.9 * log(r + 0.075) - sea_time * 0.58;
+	vec2 uv = vec2(turn / TAU, r + sea_time * 0.16);
+	vec3 eddy = textureLod(sea_tex, uv * vec2(2.0, 0.81), lod).rgb;
+	float broken = textureLod(sea_tex, uv * vec2(6.0, 2.2) + eddy.bg * 0.045, lod + 0.65).r;
+	float strand = 0.5 + 0.5 * sin(3.0 * turn + 4.0 * eddy.b + 1.3 * sin(a + r * 6.0));
+	float spray = smoothstep(0.52, 0.88, 0.43 * strand + 0.31 * eddy.r + 0.42 * broken);
+	float eye = smoothstep(0.075, 0.23, r + (eddy.b - 0.5) * 0.08);
+	float lip = 1.0 - smoothstep(0.0, 0.13, abs(r - 0.23 + (eddy.b - 0.5) * 0.16));
+	float rim = 1.0 - smoothstep(0.0, 0.15, abs(r - 0.91 + (eddy.b - 0.5) * 0.16));
+	float froth = textureLod(sea_tex, uv * vec2(14.0, 7.0) + eddy.gb * 0.12, lod + 1.8).r;
+	float white = max(spray, max(lip * 0.86, rim * 0.65) * (0.22 + broken)) * eye * (0.65 + 0.6 * froth);
+	return vec3(white, strand * eye, eddy.b);
+}
+
+// Short-lived raindrop rings, anchored in metres. Each cell has its own clock,
+// and the impact moves to a new point only after the old ring has faded.
+vec3 rain_hits(vec2 p, vec2 chop_slope) {
+	vec2 grid = p / 1.85;
+	vec2 cell = floor(grid);
+	float phase = fract(dot(cell, vec2(0.06711, 0.00584)) * 52.982);
+	float t = sea_time * (1.02 + 0.73 * phase) + fract(phase * 79.9);
+	vec3 h = fract(vec3(cell, floor(t)) * vec3(0.1031, 0.1030, 0.0973));
+	h += dot(h, h.yzx + 33.33);
+	vec2 offset = fract((h.xx + h.yz) * h.zy) - 0.5;
+	vec2 d = fract(grid) - 0.5 - offset * 0.68 + chop_slope * 0.066;
+	float r = length(d);
+	float age = fract(t);
+	float ring = 1.0 - smoothstep(0.0, 0.028, abs(r - 0.132 * sqrt(age)));
+	float tap = (1.0 - smoothstep(0.0, 0.053, r)) * (1.0 - smoothstep(0.0, 0.12, age));
+	float fade = 1.0 - smoothstep(0.0, 0.57, age);
+	return vec3(d / max(r, 0.001) * ring * 0.17, tap * 0.42 + ring * 0.045) * fade;
 }
 
 void fragment() {
@@ -52,6 +94,25 @@ void fragment() {
 	float rough = 0.78 + storm * 0.88;
 	vec2 fine = (a.xy * 0.34 + b.xy * 0.25 + c.xy * 0.20) * rough * mix(1.0, 0.45, far);
 	vec2 slope = wave_slope * 1.35 + fine;
+	vec4 vortex = vec4(0.0);
+	vec3 streaks = vec3(0.0);
+	if (whirl_mask > 0.0) {
+		vortex = whirl_at(p);
+		float pixel = 2.0 * dist / (abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y);
+		streaks = whirl_foam(vortex.xy, pixel * float(textureSize(sea_tex, 0).x) / max(vortex.z, 1.0));
+		float k = 1.0 + 14.0 * dot(vortex.xy, vortex.xy);
+		vec2 radial = vortex.xy / max(length(vortex.xy), 0.01);
+		vec2 spin = vec2(-radial.y, radial.x);
+		// Analytic slope of the bowl plus small, mostly radial ripples.
+		vec2 bank = 3.78 * vortex.xy / (k * k) * smoothstep(0.0, 6.0, -seabed_at(p));
+		bank += radial * (0.16 * (streaks.z - 0.5) + fine.x * 0.65) + spin * fine.y * 0.24;
+		slope = mix(slope, bank, vortex.w);
+	}
+	vec3 drops = vec3(0.0);
+	if (storm > 0.25 && dist < 110.0) {
+		drops = rain_hits(p, fine) * smoothstep(0.25, 1.0, storm) * (1.0 - smoothstep(42.0, 110.0, dist)) * (1.0 - vortex.w);
+		slope += drops.xy;
+	}
 	vec3 n = normalize(vec3(-slope.x, 1.0, -slope.y));
 	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
 
@@ -102,9 +163,19 @@ void fragment() {
 	foam = max(foam, smoothstep(0.62, 0.95, lace * 0.62 + line * 0.55) * shore);
 	foam = max(foam, (1.0 - smoothstep(0.08, 0.61, wash + (lace - 0.5) * 0.85)) * (0.39 + lace * 0.78));
 
+	if (vortex.w > 0.0) {
+		float r = length(vortex.xy);
+		vec3 churn = col * 0.64 + crest_color * (0.21 + streaks.y * 0.62);
+		churn *= mix(0.055, 1.0, smoothstep(0.05, 0.55, r));
+		col = mix(col, churn, vortex.w);
+		foam = mix(foam, clamp(streaks.x, 0.0, 1.0), vortex.w);
+	}
+
+	foam = max(foam, drops.z);
 	float light = cloud_light(p);
 	ALBEDO = mix(col, foam_color, foam * 0.94) * light;
 	ROUGHNESS = mix(mix(0.235, 0.36, far), 0.9, foam);
-	SPECULAR = mix(0.43, 0.1, foam) * light;
+	float eye = vortex.w * (1.0 - smoothstep(0.0, 0.26, length(vortex.xy)));
+	SPECULAR = mix(0.43, 0.1, foam) * light * (1.0 - eye);
 	EMISSION = col * mix(0.10, 0.055, night) * (1.0 - foam);
 }

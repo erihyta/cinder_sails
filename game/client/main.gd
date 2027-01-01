@@ -78,7 +78,6 @@ func _ready() -> void:
 	guide.setup(ocean, air)
 	ocean.share_seabed(Look.fire)
 	ocean.share_seabed(Look.calm)
-	ocean.share_seabed(Look.whirl)
 	ZoneView.low = low
 	add_child(land)
 	land.build(sim.map, low)
@@ -115,6 +114,7 @@ func _process(delta: float) -> void:
 		_taps.clear()
 		_drain_events()
 	var alpha := _acc / SimWorld.TICK
+	ocean.set_whirlpools(sim.zones, player.pos)
 	for id: int in views:
 		var v: ShipView = views[id]
 		v.update(alpha, delta, sim.wind_to, air.night, v.flat_pos.distance_to(player.pos) < 200.0)
@@ -476,6 +476,7 @@ func _draw_swarms(alpha: float, delta: float) -> void:
 func _draw_zones(alpha: float, delta: float) -> void:
 	var live := {}
 	for z in sim.zones:
+		if z.kind == "whirl": continue # built into the ocean itself
 		live[z.id] = true
 		if not _zone_views.has(z.id):
 			var v := ZoneView.new()

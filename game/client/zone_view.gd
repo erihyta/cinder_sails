@@ -28,7 +28,7 @@ func setup(z: Dictionary, ocean: Ocean) -> void:
 	plane.subdivide_width = 19
 	plane.subdivide_depth = 19
 	_sheet.mesh = plane
-	_sheet.material_override = { fire = Look.fire, whirl = Look.whirl }.get(kind, Look.calm)
+	_sheet.material_override = Look.fire if kind == "fire" else Look.calm
 	_sheet.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_sheet.extra_cull_margin = 4.0
 	_sheet.set_instance_shader_parameter("seed", fmod(float(z.id) * 0.37, 1.0))
@@ -106,7 +106,7 @@ func update(z: Dictionary, alpha: float, delta: float, ocean: Ocean, eye: Vector
 	_age += delta
 	_at = (z.prev as Vector2).lerp(z.pos, alpha)
 	position = Vector3(_at.x, 0, _at.y)
-	var heat := smoothstep(0.0, 1.2 if kind == "whirl" else (6.0 if z.owner == 0 else 0.35), _age) * smoothstep(0.0, 1.2, float(z.left))
+	var heat := smoothstep(0.0, 6.0 if z.owner == 0 else 0.35, _age) * smoothstep(0.0, 1.2, float(z.left))
 	_sheet.set_instance_shader_parameter("heat", heat)
 	match kind:
 		"fire":
