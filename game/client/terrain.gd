@@ -28,9 +28,9 @@ func build(map: WorldMap, low: bool) -> void:
 		_island(map, isl, shade)
 	ShipBuilder.sway = 0.10
 	var meshes := {
-		tree = preload("res://client/trees/oak.obj"),
-		aspen = preload("res://client/trees/aspen.obj"),
-		pine = preload("res://client/trees/pine.obj"),
+		tree = _tree_mesh(preload("res://client/trees/oak.obj")),
+		aspen = _tree_mesh(preload("res://client/trees/aspen.obj")),
+		pine = _tree_mesh(preload("res://client/trees/pine.obj")),
 		palm = _palm_mesh(), bush = _bush_mesh()
 	}
 	ShipBuilder.sway = 0.45
@@ -210,6 +210,32 @@ func _scatter(map: WorldMap, isl: Dictionary, woods: FastNoiseLite, plants: Dict
 		elif roll > 0.94: plants.rock.append(xf)
 		elif roll > 0.82: plants.bush.append(xf)
 		elif roll > 0.46: plants.grass.append(xf)
+
+## Generic simplification collapses the disconnected leaf cards. Instead share
+## the full vertex stream and omit only narrow wood faces at distance. Godot
+## chooses the index buffer by projected size for each forest block.
+static func _tree_mesh(source: ArrayMesh) -> ArrayMesh:
+	var arrays := source.surface_get_arrays(0)
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var uv: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
+	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+	var far := PackedInt32Array()
+	for i in range(0, indices.size(), 3):
+		var a := indices[i]
+		var b := indices[i + 1]
+		var c := indices[i + 2]
+		# bake_trees.mjs reserves negative U for bark. Keep every leaf and
+		# the wider trunk faces, even when the canopy is only a few pixels.
+		if uv[a].x < 0.0:
+			var width := minf(verts[a].distance_to(verts[b]), minf(
+					verts[b].distance_to(verts[c]), verts[c].distance_to(verts[a])))
+			if width < 0.085: continue
+		far.append(a)
+		far.append(b)
+		far.append(c)
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {0.14: far})
+	return mesh
 
 func _multimesh(mesh: Mesh, list: Array, shadow: bool, max_distance: float, material: Material) -> void:
 	# One batch per block of map, so off-screen islands are culled.

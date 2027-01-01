@@ -34,6 +34,8 @@ var _low := false
 var _wake := MeshInstance3D.new()
 var _wake_mesh := ArrayMesh.new()
 var _trail: Array[Dictionary] = []
+# Connectivity and UVs are shared between ships with the same detail and trail length.
+static var _ribbon_layouts := {}
 var _set_amount := 0.0
 var _heel := 0.0
 var _recoil := 0.0
@@ -252,33 +254,62 @@ func _update_wake(fwd: Vector2, right: Vector2, L: float) -> void:
 	if changed:
 		_build_wake()
 
+func _wake_layout(rows: int, aft: int, fore: int) -> Array:
+	var key := Vector3i(rows, aft, fore)
+	if _ribbon_layouts.has(key):
+		return _ribbon_layouts[key]
+	var uvs := PackedVector2Array()
+	var idx := PackedInt32Array()
+	for bow in [false, true]:
+		var cols := fore if bow else aft
+		for i in rows:
+			var row := (2.0 if bow else 0.0) + float(i == rows - 1)
+			for c in cols:
+				var v := uvs.size()
+				uvs.append(Vector2(row, float(c) / (cols - 1)))
+				if i > 0 and c > 0:
+					idx.append_array([v - cols - 1, v - cols, v - 1, v - cols, v, v - 1])
+	var layout := [uvs, idx]
+	# Don't retain exceptional trails from frame spikes or forced movement.
+	if rows <= 96:
+		_ribbon_layouts[key] = layout
+	return layout
+
 ## Two independent ribbons in one draw. UV.x encodes the ribbon and its live row.
 func _build_wake() -> void:
 	_wake_mesh.clear_surfaces()
+	var rows := _trail.size() + 1
+	var aft := 3 if _low else 5
+	var fore := 7 if _low else 11
+	var layout := _wake_layout(rows, aft, fore)
 	var verts := PackedVector3Array()
-	var uvs := PackedVector2Array()
 	var data := PackedFloat32Array()
-	var idx := PackedInt32Array()
-	for bow in [false, true]:
-		var cols := (7 if _low else 11) if bow else (3 if _low else 5)
-		for i in _trail.size() + 1:
-			var live := i == _trail.size()
-			var t := _trail[mini(i, _trail.size() - 1)]
-			var p: Vector2 = t.bow if bow else t.stern
-			var row := (2.0 if bow else 0.0) + float(live)
-			for c in cols:
-				var v := verts.size()
-				verts.append(Vector3(p.x, 0.0, p.y))
-				uvs.append(Vector2(row, float(c) / (cols - 1)))
-				data.append_array([t.right.x, t.right.y, t.born, 0.0 if i == 0 else t.power])
-				if i > 0 and c > 0:
-					idx.append_array([v - cols - 1, v - cols, v - 1, v - cols, v, v - 1])
+	verts.resize(rows * (aft + fore))
+	data.resize(verts.size() * 4)
+	for i in rows:
+		var t := _trail[mini(i, rows - 2)]
+		var bow := Vector3(t.bow.x, 0.0, t.bow.y)
+		var stern := Vector3(t.stern.x, 0.0, t.stern.y)
+		var right: Vector2 = t.right
+		var born: float = t.born
+		var power: float = 0.0 if i == 0 else t.power
+		# The full stern strip precedes the bow strip in the shared index buffer.
+		var stern_start := i * aft
+		var bow_start := rows * aft + i * fore
+		for j in aft + fore:
+			var v := stern_start + j if j < aft else bow_start + j - aft
+			verts[v] = stern if j < aft else bow
+			var base := v * 4
+			data[base] = right.x
+			data[base + 1] = right.y
+			data[base + 2] = born
+			data[base + 3] = power
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
 	arr[Mesh.ARRAY_VERTEX] = verts
-	arr[Mesh.ARRAY_TEX_UV] = uvs
+	arr[Mesh.ARRAY_TEX_UV] = layout[0]
 	arr[Mesh.ARRAY_CUSTOM0] = data
-	arr[Mesh.ARRAY_INDEX] = idx
+	arr[Mesh.ARRAY_INDEX] = layout[1]
 	_wake_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
 
 func _make_spray(L: float, B: float, side: float) -> GPUParticles3D:

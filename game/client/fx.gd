@@ -25,7 +25,7 @@ const MAX_LIVE := 120
 const Salvo := preload("res://client/salvo.gd")
 static var salvo: Salvo
 static var _clouds: MultiMesh
-static var _bursts: Array[Dictionary] = []
+static var _bursts: Array[Puff] = []
 static var _lights: Array[OmniLight3D] = []
 static var _light_index := 0
 
@@ -91,6 +91,18 @@ static func _flare(pos: Vector3, size: float) -> void:
 	light.omni_range = 7.0 + size * 2.5
 	light.visible = true
 
+# Many puffs can be alive during a broadside. Keep the hot update loop typed.
+class Puff:
+	var pos: Vector3
+	var travel: Vector3
+	var life: float
+	var age := 0.0
+	var seed: float
+	var scale: float
+	var kind: int
+	var heat: float
+	var decay: float
+
 static func _burst(name: String, pos: Vector3, size: float, yaw: float) -> void:
 	var water := name == "splash"
 	var blast := name == "blast"
@@ -100,17 +112,30 @@ static func _burst(name: String, pos: Vector3, size: float, yaw: float) -> void:
 	for i in count:
 		if _bursts.size() >= _clouds.instance_count: break
 		var dir := Vector3.RIGHT.rotated(Vector3.UP, yaw + randf_range(-0.32, 0.32) if gun else i * 2.4)
-		var travel := dir * size * randf_range(0.45, 2.1)
-		var life := randf_range(1.7, 2.9) if gun or blast else randf_range(0.68, 1.24)
-		var heat := 0.0 if water else (0.82 if gun else 1.12)
-		_bursts.append({pos = pos, travel = travel, life = life, age = 0.0, seed = randf(),
-			scale = size * randf_range(1.7, 2.6), kind = int(water), heat = heat, decay = 7.5 if gun else 4.1})
+		var puff := Puff.new()
+		puff.pos = pos
+		puff.travel = dir * size * randf_range(0.45, 2.1)
+		puff.life = randf_range(1.7, 2.9) if gun or blast else randf_range(0.68, 1.24)
+		puff.seed = randf()
+		puff.scale = size * randf_range(1.7, 2.6)
+		puff.kind = int(water)
+		puff.heat = 0.0 if water else (0.82 if gun else 1.12)
+		puff.decay = 7.5 if gun else 4.1
+		_bursts.append(puff)
 
 # Release smoke in world space so a sailing ship leaves the fire plume behind.
 static func soot(pos: Vector3, size: float) -> void:
 	if _bursts.size() >= _clouds.instance_count / 2: return
-	_bursts.append({pos = pos, travel = Vector3.UP * 1.1, life = randf_range(1.8, 2.7),
-		age = 0.0, seed = randf(), scale = size, kind = -1, heat = 0.55, decay = 3.0})
+	var puff := Puff.new()
+	puff.pos = pos
+	puff.travel = Vector3.UP * 1.1
+	puff.life = randf_range(1.8, 2.7)
+	puff.seed = randf()
+	puff.scale = size
+	puff.kind = -1
+	puff.heat = 0.55
+	puff.decay = 3.0
+	_bursts.append(puff)
 
 static func advance(delta: float, wind: Vector2) -> void:
 	salvo.advance(delta)

@@ -6,7 +6,7 @@ var _sparks: MultiMesh
 var _timber: MultiMesh
 var _flames: MultiMesh
 var _paths := {}
-var _bursts: Array[Dictionary] = []
+var _bursts: Array[Burst] = []
 var _low: bool
 var _fire_count := 0
 
@@ -61,30 +61,52 @@ func draw_paths(delta: float) -> void:
 		i += 1
 	_trails.visible_instance_count = i
 
+# Compute each trajectory once. Sparks and splinters share launch directions,
+# with a slower horizontal speed for timber. Only the age changes per frame.
+class Burst:
+	var origin: Vector3
+	var age := 0.0
+	var duration: float
+	var seed: float
+	var flash_size: float
+	var sparks := PackedColorArray() # velocity.xyz, seed
+	var timber: Array[Splinter] = []
+
+class Splinter:
+	var velocity: Vector3
+	var seed: float
+	var angle: float
+	var scale: Vector3
+
 func burst(pos: Vector3, size: float, yaw: float, blast: bool, muzzle: bool) -> void:
 	if _bursts.size() >= (24 if _low else 80): return
-	_bursts.append({origin = pos, size = size, age = 0.0, yaw = yaw, blast = blast,
-		muzzle = muzzle, seed = randf(), duration = 1.36 if blast else (0.24 if muzzle else 0.88)})
-
-func _fragment(mm: MultiMesh, index: int, b: Dictionary, j: int, wood: bool) -> void:
-	# Stable launch vectors for the lifetime of this volley. Yaw points out of the hull.
-	var seed := fmod(float(b.seed) + j * 0.618034, 1.0)
-	var spread := TAU if b.blast else (0.86 if b.muzzle else 3.95)
-	var angle: float = b.yaw + spread * (seed - 0.5)
-	var speed := (11.0 + 25.0 * fmod(seed * 17.73, 1.0)) * (0.67 if wood else 1.0)
-	var v := Vector3(cos(angle), 0, -sin(angle)) * speed
-	v.y = 1.65 + fmod(seed * 61.5, 1.0) * (5.0 if b.muzzle else 16.0)
-	var at := Transform3D(Basis.IDENTITY, b.origin)
-	var t: float = b.age
-	if wood:
-		at.origin += v * t - Vector3.UP * 11.0 * t * t
-		var span := (0.58 + 1.69 * seed) * (1.6 if b.blast else 1.0)
-		at.basis = Basis.from_euler(Vector3(seed * TAU + t * 9.0, angle, t * (7.0 + 9.0 * seed)))
-		at.basis = at.basis.scaled_local(Vector3(span, 0.14, span * 0.23))
-	else:
-		mm.set_instance_custom_data(index, Color(v.x, v.y, v.z, t))
-	mm.set_instance_transform(index, at)
-	mm.set_instance_color(index, Color(seed, t / b.duration, 0.0))
+	var b := Burst.new()
+	b.origin = pos
+	b.seed = randf()
+	b.duration = 1.36 if blast else (0.24 if muzzle else 0.88)
+	b.flash_size = size * (3.4 if blast else (1.84 if muzzle else 3.68))
+	var spread := TAU if blast else (0.86 if muzzle else 3.95)
+	var count := 64 if blast else (5 if muzzle else 18)
+	var pieces := 0 if muzzle else (16 if blast else 4)
+	b.sparks.resize(count / 2 if _low else count)
+	for j in b.sparks.size():
+		var seed := fmod(b.seed + j * 0.618034, 1.0)
+		var angle := yaw + spread * (seed - 0.5)
+		var speed := 11.0 + 25.0 * fmod(seed * 17.73, 1.0)
+		var dir := Vector3(cos(angle), 0, -sin(angle))
+		var v := dir * speed
+		v.y = 1.65 + fmod(seed * 61.5, 1.0) * (5.0 if muzzle else 16.0)
+		b.sparks[j] = Color(v.x, v.y, v.z, seed)
+		if j < pieces:
+			var wood := Splinter.new()
+			wood.velocity = dir * (speed * 0.67)
+			wood.velocity.y = v.y
+			wood.seed = seed
+			wood.angle = angle
+			var span := (0.58 + 1.69 * seed) * (1.6 if blast else 1.0)
+			wood.scale = Vector3(span, 0.14, span * 0.23)
+			b.timber.append(wood)
+	_bursts.append(b)
 
 func flame(pos: Vector3, size: float, seed: float, age := 0.0) -> void:
 	if _fire_count >= _flames.instance_count: return
@@ -101,20 +123,25 @@ func advance(delta: float) -> void:
 		if b.age >= b.duration: continue
 		_bursts[live] = b
 		live += 1
-		var t: float = b.age / b.duration
+		var t := b.age / b.duration
 		if t < 0.65:
-			var n := 64 if b.blast else (5 if b.muzzle else 18)
-			for j in (n / 2 if _low else n):
+			var launch := Transform3D(Basis.IDENTITY, b.origin)
+			for spark in b.sparks:
 				if sparks == _sparks.instance_count: break
-				_fragment(_sparks, sparks, b, j, false)
+				_sparks.set_instance_custom_data(sparks, Color(spark.r, spark.g, spark.b, b.age))
+				_sparks.set_instance_transform(sparks, launch)
+				_sparks.set_instance_color(sparks, Color(spark.a, t, 0.0))
 				sparks += 1
-			var size: float = b.size * (3.4 if b.blast else (1.84 if b.muzzle else 3.68))
-			flame(b.origin, size * (0.7 + t), b.seed, t / 0.65)
-		if not b.muzzle:
-			for j in (16 if b.blast else 4):
-				if timber == _timber.instance_count: break
-				_fragment(_timber, timber, b, j, true)
-				timber += 1
+			flame(b.origin, b.flash_size * (0.7 + t), b.seed, t / 0.65)
+		for wood in b.timber:
+			if timber == _timber.instance_count: break
+			var at := Transform3D(Basis.IDENTITY, b.origin)
+			at.origin += wood.velocity * b.age - Vector3.UP * 11.0 * b.age * b.age
+			at.basis = Basis.from_euler(Vector3(wood.seed * TAU + b.age * 9.0, wood.angle, b.age * (7.0 + 9.0 * wood.seed)))
+			at.basis = at.basis.scaled_local(wood.scale)
+			_timber.set_instance_transform(timber, at)
+			_timber.set_instance_color(timber, Color(wood.seed, t, 0.0))
+			timber += 1
 	_bursts.resize(live)
 	_sparks.visible_instance_count = sparks
 	_timber.visible_instance_count = timber
