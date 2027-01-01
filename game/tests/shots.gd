@@ -182,6 +182,59 @@ func run() -> void:
 		await point(p.pos + p.forward() * 45.0); await click(0.1)
 		print("input: click picks the far ship %s, click on water clears %s" % [picked, p.in_target == 0])
 		near_one.alive = false; far_one.alive = false
+	if only.has("waterline"):
+		g.hud.hide()
+		g.guide.hide()
+		var original: String = p.def.id
+		refit("wayfarer")
+		place(Vector2(-92, 0), 0.3)
+		sky(10.0, 0.0)
+		g.rig.set_view(0.28, 34, 40)
+		p.in_sail = 0
+		p.speed = 0.0
+		p.in_guns_free = false
+		await wait(1.2)
+		await snap("idle")
+		p.in_sail = 3
+		p.speed = 10.0
+		await wait(2.6)
+		await snap("cut")
+		g.rig.set_view(0.95, 60, 92)
+		await wait(2.8)
+		await snap("run")
+		g.steer = 1.0
+		await wait(1.65)
+		await snap("helm")
+		g.steer = 0.0
+		await wait(1.8)
+		await snap("curve")
+		var view: ShipView = g.views[p.id]
+		if view._trail.size() < 3:
+			push_error("Missing wake after the turn")
+			quit(1)
+			return
+		p.in_sail = 0
+		p.speed = 0.0
+		await wait(ShipView.WAKE_LIFE + 0.25)
+		if not view._trail.is_empty() or view._wake_mesh.get_surface_count() != 0:
+			push_error("Wake remained after the ship stopped")
+			quit(1)
+			return
+		print("Verified wake history in a turn and full decay at rest")
+		await snap("stopped")
+		refit("colossus")
+		place(Vector2(-90, 0), 0.3)
+		sky(14.0, 1.0)
+		p.speed = 8.0
+		p.in_sail = 3
+		g.rig.set_view(0.55, 31, 78)
+		await wait(4.0)
+		await snap("heavy")
+		refit(original)
+		p.in_guns_free = true
+		sky(9.5, 0.0)
+		g.hud.show()
+		g.guide.show()
 	if want("foam"): # the collar must stream aft: compare frames
 		refit("wayfarer"); place(Vector2(-60, 20), 0.3); p.in_sail = 3; p.speed = 11.0; sky(10.0, 0.0)
 		g.rig.set_view(0.9, 48, 36)

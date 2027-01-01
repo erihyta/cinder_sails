@@ -9,7 +9,8 @@ const PAINT := {
 	ShipState.Faction.PIRATE: { canvas = Color(0.22, 0.20, 0.22), flag = Color(0.72, 0.08, 0.08), device = Color(0.80, 0.77, 0.70, 0.85), index = 2 },
 	ShipState.Faction.PATROL: { canvas = Color(0.97, 0.96, 0.93), flag = Color(0.90, 0.72, 0.20), device = Color(0.80, 0.60, 0.12, 0.95), index = 1 } }
 const WAKE_LIFE := 6.0 # as in wake.gdshader
-const WAKE_COLS := 7
+const WAKE_COLS := 13
+const WAKE_START := 0.36 # fraction of the length aft of the center, see hull_foam.gdshader
 
 var state: ShipState
 var ocean: Ocean
@@ -24,9 +25,10 @@ var _glow: OmniLight3D
 var _burning: Node3D
 var _mending: Node3D
 var _foam: MeshInstance3D
-var _spray: GPUParticles3D
+var _spray: Array[GPUParticles3D] = []
 var _lamp: OmniLight3D
-var _run := 0.0
+var _plunge := 0.0
+var _low := false
 var _wake := MeshInstance3D.new()
 var _wake_mesh := ArrayMesh.new()
 var _trail: Array[Dictionary] = []
@@ -34,14 +36,15 @@ var _set_amount := 0.0
 var _heel := 0.0
 var _recoil := 0.0
 
-func setup(s: ShipState, o: Ocean) -> void:
+func setup(s: ShipState, o: Ocean, low: bool = false) -> void:
+	_low = low
 	state = s
 	ocean = o
 	_tilt = Node3D.new()
 	add_child(_tilt)
 	_wake.mesh = _wake_mesh
 	_wake.top_level = true
-	_wake.extra_cull_margin = 40.0 # the shader spreads it sideways
+	_wake.extra_cull_margin = 54.0 # the shader spreads it sideways
 	_wake.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_wake.material_override = Look.wake
 	add_child(_wake)
@@ -74,17 +77,23 @@ func rebuild() -> void:
 	_tilt.add_child(model.root)
 	_tilt.position = Vector3.ZERO
 	_trail.clear()
-	var half := Vector2(float(state.def.length) * 0.62, float(state.def.beam) * 1.0)
+	_wake_mesh.clear_surfaces()
+	var hull := Vector2(state.def.length, state.def.beam)
 	var plane := PlaneMesh.new()
-	plane.size = half * 2.0
-	plane.subdivide_width = 11
-	plane.subdivide_depth = 5
+	plane.size = hull * Vector2(1.32, 3.12)
+	plane.subdivide_width = 15 if _low else 27
+	plane.subdivide_depth = 11 if _low else 23
 	_foam.mesh = plane
-	_foam.set_instance_shader_parameter("half_size", half)
-	if _spray != null:
-		_spray.queue_free()
-	_spray = _make_spray(float(state.def.length), float(state.def.beam))
-	add_child(_spray)
+	_foam.set_instance_shader_parameter("hull", hull)
+	_wake.set_instance_shader_parameter("beam", hull.y)
+	_plunge = 0.0
+	for jet in _spray:
+		jet.queue_free()
+	_spray.clear()
+	for side in [-1.0, 1.0]:
+		var jet := _make_spray(hull.x, hull.y, side)
+		add_child(jet)
+		_spray.append(jet)
 	if _lamp != null:
 		_lamp.position = Vector3(-float(state.def.length) * 0.5, ShipBuilder.deck_height(state.def) + 2.5, 0)
 		_lamp.omni_range = 9.0 + float(state.def.length) * 0.6
@@ -144,21 +153,29 @@ func update(alpha: float, delta: float, wind_to: float, night: float, detail: bo
 		_tilt.position.y = -t * t * 0.17 * (0.6 + L * 0.045)
 		_tilt.rotation.z -= minf(t * 0.11, 0.7)
 		_tilt.rotation.x += t * 0.05
-	_foam.visible = state.dead_time < 3.0
-	_run += state.speed * delta
-	_foam.set_instance_shader_parameter("strength", clampf(absf(state.speed) / 11.0, 0.05, 1.0))
-	_foam.set_instance_shader_parameter("run", fposmod(_run, 9.0 * 4.1 * 10.0))
-	# Bow spray: more with speed, bursting as the bow drops into a swell.
-	var plunge := clampf((ocean.height(flat_pos + fwd * L * 0.6) - bow) * 1.6, 0.0, 0.6)
-	var amount := clampf((state.speed - 5.0) / 8.0, 0.0, 0.7) + (plunge if state.speed > 4.0 else 0.0)
-	_spray.emitting = detail and state.alive and amount > 0.04
-	_spray.visible = _spray.visible or _spray.emitting
-	_spray.amount_ratio = clampf(amount, 0.05, 1.0)
+	# The wave just ahead of the stem breaks against the rising bow.
+	var speed := maxf(state.speed, 0.0) if state.alive else 0.0
+	var drive := smoothstep(0.2, 1.0, speed) * minf(1.0, pow(speed / 11.0, 0.73))
+	var slope := (ocean.height(flat_pos + fwd * L * 0.53) - bow) / (L * 0.13)
+	_plunge = lerpf(_plunge, smoothstep(0.01, 0.23, slope) * drive, 1.0 - exp(-delta * 9.0))
+	var slip := clampf(state.vel.dot(right) / maxf(speed, 4.0), -0.7, 0.7)
+	_foam.visible = state.dead_time < 1.0
+	_foam.set_instance_shader_parameter("motion", Vector4(drive, _plunge, slip, 1.0 - smoothstep(0.0, 1.0, state.dead_time)))
+	for jet in _spray:
+		var side := signf(jet.position.z)
+		var flux := (smoothstep(2.0, 12.0, speed) * 0.68 + _plunge * 0.88) * (1.0 + side * slip)
+		jet.emitting = detail and state.alive and flux > 0.04
+		if jet.emitting:
+			jet.visible = true
+			jet.position.y = bow - position.y + 0.14 + B * 0.04 * drive
+			jet.amount_ratio = minf(flux, 1.0)
+			# Give a wave strike more height even when the spray is already dense.
+			(jet.process_material as ParticleProcessMaterial).initial_velocity_max = 5.25 + B * 0.22 + 1.85 * _plunge
 	if _lamp != null:
 		_lamp.light_energy = night * 2.2
 		_lamp.visible = night > 0.05
 	_damage_fx(B, detail)
-	_update_wake(fwd, right, L, B)
+	_update_wake(fwd, right, L)
 
 func _damage_fx(B: float, detail: bool) -> void:
 	var ratio: float = state.hp / float(state.def.hp)
@@ -205,19 +222,28 @@ func _damage_fx(B: float, detail: bool) -> void:
 		_smoke = null
 		_fire = null
 
-func _update_wake(fwd: Vector2, right: Vector2, L: float, B: float) -> void:
+func _update_wake(fwd: Vector2, right: Vector2, L: float) -> void:
 	var changed := false
 	while not _trail.is_empty() and ocean.time - float(_trail[0].born) > WAKE_LIFE:
 		_trail.pop_front()
 		changed = true
-	var head := flat_pos + fwd * L * 0.30
-	var power := clampf(absf(state.speed) / 9.0, 0.0, 1.0) if state.alive else 0.0
-	if state.alive and (_trail.is_empty() or head.distance_to(_trail[-1].pos) > 2.2):
+	# Leave the ribbon at the run of the hull. Rows stay where the stern passed.
+	var head := flat_pos - fwd * L * WAKE_START
+	var power := clampf(state.speed / 11.0, 0.0, 1.35) if state.alive else 0.0
+	if not _trail.is_empty() and head.distance_to(_trail[-1].pos) > maxf(10.0, L):
+		_trail.clear() # relocation or respawn
+		changed = true
+	if power > 0.05 and (_trail.is_empty() or head.distance_to(_trail[-1].pos) > 1.8):
 		_trail.append({ pos = head, right = right, born = ocean.time, power = power })
 		changed = true
+	if _trail.is_empty():
+		if _wake_mesh.get_surface_count() > 0: _wake_mesh.clear_surfaces()
+		return
+	if power <= 0.05:
+		head = _trail[-1].pos
+		right = _trail[-1].right
 	_wake.set_instance_shader_parameter("head", Vector4(head.x, head.y, right.x, right.y))
 	_wake.set_instance_shader_parameter("head_power", power)
-	_wake.set_instance_shader_parameter("beam", B)
 	if changed:
 		_build_wake()
 
@@ -230,16 +256,17 @@ func _build_wake() -> void:
 	var uvs := PackedVector2Array()
 	var data := PackedFloat32Array()
 	var idx := PackedInt32Array()
+	var cols := 7 if _low else WAKE_COLS
 	for i in _trail.size() + 1:
 		var live := i == _trail.size()
 		var t := _trail[mini(i, _trail.size() - 1)]
-		for c in WAKE_COLS:
+		for c in cols:
 			verts.append(Vector3(t.pos.x, 0.0, t.pos.y))
-			uvs.append(Vector2(1.0 if live else 0.0, float(c) / (WAKE_COLS - 1)))
+			uvs.append(Vector2(1.0 if live else 0.0, float(c) / (cols - 1)))
 			data.append_array([t.right.x, t.right.y, t.born, 0.0 if i == 0 else t.power])
 			if i > 0 and c > 0:
-				var v := i * WAKE_COLS + c
-				idx.append_array([v - WAKE_COLS - 1, v - WAKE_COLS, v - 1, v - WAKE_COLS, v, v - 1])
+				var v := i * cols + c
+				idx.append_array([v - cols - 1, v - cols, v - 1, v - cols, v, v - 1])
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
 	arr[Mesh.ARRAY_VERTEX] = verts
@@ -248,26 +275,27 @@ func _build_wake() -> void:
 	arr[Mesh.ARRAY_INDEX] = idx
 	_wake_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
 
-func _make_spray(L: float, B: float) -> GPUParticles3D:
+func _make_spray(L: float, B: float, side: float) -> GPUParticles3D:
 	var p := GPUParticles3D.new()
-	p.amount = 110
+	p.amount = 56 if _low else 155
 	p.visible = false
-	p.lifetime = 0.75
+	p.lifetime = 0.66
+	p.fixed_fps = 0
 	p.emitting = false
-	p.position = Vector3(L * 0.41, 0.35, 0)
+	p.position = Vector3(L * 0.385, 0.35, B * side * 0.265)
 	p.visibility_aabb = AABB(Vector3(-L, -4, -L), Vector3(L * 2, 14, L * 2))
 	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var pm := ParticleProcessMaterial.new()
 	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
-	pm.emission_box_extents = Vector3(L * 0.05, 0.15, B * 0.24)
-	pm.direction = Vector3(0.35, 1.0, 0)
-	pm.spread = 58.0
-	pm.initial_velocity_min = 2.0 + L * 0.03
-	pm.initial_velocity_max = 5.0 + L * 0.06
-	pm.gravity = Vector3(0, -9.0, 0)
-	pm.inherit_velocity_ratio = 0.55
-	pm.scale_min = 0.10 + L * 0.003
-	pm.scale_max = 0.34 + L * 0.011
+	pm.emission_box_extents = Vector3(L * 0.052, 0.09, B * 0.046)
+	pm.direction = Vector3(0.1, 0.9, side).normalized()
+	pm.spread = 25.0
+	pm.initial_velocity_min = 2.6
+	pm.initial_velocity_max = 5.25 + B * 0.22
+	pm.gravity = Vector3(0, -13.0, 0)
+	pm.inherit_velocity_ratio = 0.70
+	pm.scale_min = 0.09 + B * 0.007
+	pm.scale_max = 0.44 + B * 0.046
 	var grow := Curve.new()
 	grow.add_point(Vector2(0, 0.35))
 	grow.add_point(Vector2(0.4, 1.0))

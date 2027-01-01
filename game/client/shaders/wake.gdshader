@@ -23,20 +23,35 @@ void vertex() {
 	vec2 right = live ? head.zw : CUSTOM0.xy;
 	age = secs / life;
 	power = live ? head_power : CUSTOM0.w;
-	wp = (live ? head.xy : VERTEX.xz) + right * (UV.y * 2.0 - 1.0) * (beam * 0.45 + secs * (1.3 + beam * 0.16));
+	float speed = min(power, 1.0);
+	float span = beam * (1.13 + speed * 0.29) + secs * (0.7 + power * 2.85);
+	wp = (live ? head.xy : VERTEX.xz) + right * (UV.y * 2.0 - 1.0) * span;
 	VERTEX = on_water(wp, VIEW_MATRIX);
 }
 
 void fragment() {
-	float lace = texture(sea_tex, wp / 11.0).r * 0.6 + texture(sea_tex, wp.yx / 5.3 + sea_time * 0.01).r * 0.4;
-	float swirls = texture(sea_tex, wp.yx / 17.0 + sea_time * 0.016).b;
-	float across = abs(UV.y - 0.5) * 2.0;
-	float broken = across + (swirls - 0.5) * 0.30;
-	float arms = smoothstep(0.39, 0.85, broken) * (1.0 - smoothstep(0.90, 1.0, across)) * (1.0 - age);
-	float churn = (1.0 - smoothstep(0.08, 0.64, broken)) * (1.0 - smoothstep(0.0, 0.85, age));
-	float body = min(1.0, max(arms, churn) * power * 1.25);
-	float foam = smoothstep(0.86 - body * 0.67, 1.14 - body * 0.62, lace) * smoothstep(0.0, 0.15, body);
-	float air = (1.0 - smoothstep(0.15, 0.95, across)) * (1.0 - age) * (1.0 - age) * power * (0.42 + swirls * 0.51);
-	ALBEDO = mix(air_color, foam_color, foam) * tint * cloud_light(wp);
-	ALPHA = max(foam * 0.83 * (1.0 - age * age), air) * (1.0 - smoothstep(0.90, 1.0, across));
+	vec3 swell = texture(sea_tex, wp / 19.0 + sea_time * 0.012).rgb;
+	vec3 boil = texture(sea_tex, wp.yx / 7.8 + swell.bg * 0.19 - sea_time * 0.018).rgb;
+	float bubbles = texture(sea_tex, wp / 3.1 + boil.gb * 0.11).r;
+	float lace = boil.r * 0.42 + swell.r * 0.24 + bubbles * 0.34;
+	float across = abs(UV.y * 2.0 - 1.0);
+	float x = across + (swell.b - 0.5) * 0.18 + (boil.b - 0.5) * 0.12;
+	float speed = min(1.0, power);
+	float fade = 1.0 - smoothstep(0.02, 0.94, age);
+	// Broken diagonal crests travel out from the two quarters. The narrow,
+	// bubble-rich keel trail decays sooner than the outer waves.
+	float phase = age * 33.0 - x * 12.0 + swell.b * 2.0;
+	float ridges = 0.5 + 0.5 * sin(phase);
+	float arm = 1.0 - smoothstep(0.015, 0.18, abs(x - 0.78 + ridges * 0.10));
+	float waves = smoothstep(0.28, 0.65, x) * (1.0 - smoothstep(0.70, 0.94, x)) * ridges;
+	float keel = 1.0 - smoothstep(0.06, 0.37, x);
+	float twin = 1.0 - smoothstep(0.0, 0.14, abs(x - 0.21 - 0.06 * sin(phase)));
+	float center = max(keel * 0.77, twin * 0.92) * (1.0 - smoothstep(0.05, 0.82, age));
+	float edges = arm * (0.51 + 0.26 * ridges) + waves * 0.35;
+	float body = max(center, edges) * speed * fade;
+	float white = smoothstep(0.80, 1.18, lace + body * 0.63) * smoothstep(0.0, 0.32, body);
+	float air = (0.10 + 0.43 * keel + 0.39 * arm + 0.32 * waves) * speed * fade * (0.30 + swell.b + 0.29 * bubbles);
+	float feather = 1.0 - smoothstep(0.76, 0.98, across);
+	ALBEDO = mix(air_color * (0.38 + boil.r * 0.63), foam_color, white) * tint * cloud_light(wp);
+	ALPHA = max(white * 0.91, air) * feather;
 }

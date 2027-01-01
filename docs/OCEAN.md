@@ -37,6 +37,7 @@ compute is what weak GPUs cannot afford, so the decision stands.
 - **Swell:** five Gerstner waves (`waves.gdshaderinc`), also summed on the CPU (`ocean.gd`) so ships ride them.
 - **Chop:** `waves.png`, one FFT ocean patch baked offline by `game/tools/bake_textures.py`, sampled at three sizes and angles.
 - **Foam, reefs, caustics, cloud shadows:** channels of one more baked texture, `sea.png`.
+- **Hull foam and wakes** follow the same surface heights. `hull_foam.gdshader` approximates the stock hull from its length and beam. Its raised bow waves join the wake near the stern. `ship_view.gd` records six seconds of stern positions, and `wake.gdshader` spreads each row using its age and speed at emission. These local effects leave buoyancy unchanged.
 - **Whirlpools** damp the swell and lower the ocean surface. The spiral samples foam at fixed world coordinates. The nearest 16 whirlpools share their positions and opening times with the ocean, buoyancy, wakes and guides. Keep the profile in `Ocean.height()` and `waves.gdshaderinc` in sync.
 - **Rain** uses wind-aligned streaks. Nearby water shows small impacts that alter the reflected light. The impact positions are procedural and independent of individual falling particles.
 - **Mesh:** four square rings, each twice as coarse as the last (2-16 m cells, 3-24 m on phones), moved by whole coarse cells so vertices never slide over the waves.

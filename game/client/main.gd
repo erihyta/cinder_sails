@@ -284,7 +284,7 @@ func _drain_events() -> void:
 			"spawn":
 				var v := ShipView.new()
 				add_child(v)
-				v.setup(sim.ships[e.ship], ocean)
+				v.setup(sim.ships[e.ship], ocean, low)
 				views[e.ship] = v
 			"remove":
 				views[e.ship].queue_free()
