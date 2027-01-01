@@ -202,13 +202,24 @@ func run() -> void:
 		g.rig.set_view(0.95, 60, 92)
 		await wait(2.8)
 		await snap("run")
+		var view: ShipView = g.views[p.id]
+		if view._trail.is_empty():
+			push_error("No foam emitted at full sail")
+			quit(1)
+			return
+		var released := view._trail[-1].duplicate()
 		g.steer = 1.0
 		await wait(1.65)
 		await snap("helm")
+		# The ship changes course. Previously emitted rows keep their original
+		# bow and stern origins and spread along their original right vector.
+		if not view._trail.has(released) or released.right.dot(p.starboard()) > 0.95:
+			push_error("Expected a hard turn with stationary wake origins")
+			quit(1)
+			return
 		g.steer = 0.0
 		await wait(1.8)
 		await snap("curve")
-		var view: ShipView = g.views[p.id]
 		if view._trail.size() < 3:
 			push_error("Missing wake after the turn")
 			quit(1)
@@ -220,7 +231,7 @@ func run() -> void:
 			push_error("Wake remained after the ship stopped")
 			quit(1)
 			return
-		print("Verified wake history in a turn and full decay at rest")
+		print("Verified fixed wake origins in a hard turn and full decay at rest")
 		await snap("stopped")
 		refit("colossus")
 		place(Vector2(-90, 0), 0.3)

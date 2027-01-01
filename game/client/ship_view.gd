@@ -9,8 +9,10 @@ const PAINT := {
 	ShipState.Faction.PIRATE: { canvas = Color(0.22, 0.20, 0.22), flag = Color(0.72, 0.08, 0.08), device = Color(0.80, 0.77, 0.70, 0.85), index = 2 },
 	ShipState.Faction.PATROL: { canvas = Color(0.97, 0.96, 0.93), flag = Color(0.90, 0.72, 0.20), device = Color(0.80, 0.60, 0.12, 0.95), index = 1 } }
 const WAKE_LIFE := 6.0 # as in wake.gdshader
-const WAKE_COLS := 13
-const WAKE_START := 0.36 # fraction of the length aft of the center, see hull_foam.gdshader
+# Fractions of the hull length from amidships. The shoulder meets the short
+# breaking crest of hull_foam.gdshader about 0.20 lengths behind the stem.
+const SHOULDER := 0.275
+const STERN := -0.36
 
 var state: ShipState
 var ocean: Ocean
@@ -80,9 +82,9 @@ func rebuild() -> void:
 	_wake_mesh.clear_surfaces()
 	var hull := Vector2(state.def.length, state.def.beam)
 	var plane := PlaneMesh.new()
-	plane.size = hull * Vector2(1.32, 3.12)
+	plane.size = hull * Vector2(1.32, 2.0)
 	plane.subdivide_width = 15 if _low else 27
-	plane.subdivide_depth = 11 if _low else 23
+	plane.subdivide_depth = 9 if _low else 15
 	_foam.mesh = plane
 	_foam.set_instance_shader_parameter("hull", hull)
 	_wake.set_instance_shader_parameter("beam", hull.y)
@@ -227,46 +229,50 @@ func _update_wake(fwd: Vector2, right: Vector2, L: float) -> void:
 	while not _trail.is_empty() and ocean.time - float(_trail[0].born) > WAKE_LIFE:
 		_trail.pop_front()
 		changed = true
-	# Leave the ribbon at the run of the hull. Rows stay where the stern passed.
-	var head := flat_pos - fwd * L * WAKE_START
+	# Sample both ends of the moving hull. During a hard turn the bow sweeps
+	# inside the old course while the stern slides in the opposite direction.
+	var bow := flat_pos + fwd * (L * SHOULDER)
+	var stern := flat_pos + fwd * (L * STERN)
 	var power := clampf(state.speed / 11.0, 0.0, 1.35) if state.alive else 0.0
-	if not _trail.is_empty() and head.distance_to(_trail[-1].pos) > maxf(10.0, L):
-		_trail.clear() # relocation or respawn
-		changed = true
-	if power > 0.05 and (_trail.is_empty() or head.distance_to(_trail[-1].pos) > 1.8):
-		_trail.append({ pos = head, right = right, born = ocean.time, power = power })
+	var travel := 0.0
+	if not _trail.is_empty():
+		var last := _trail[-1]
+		travel = maxf(bow.distance_to(last.bow), stern.distance_to(last.stern))
+		if travel > maxf(10.0, L):
+			_trail.clear() # relocation or respawn
+			changed = true
+	if power > 0.05 and (_trail.is_empty() or travel > 1.5):
+		_trail.append({ bow = bow, stern = stern, right = right, born = ocean.time, power = power })
 		changed = true
 	if _trail.is_empty():
 		if _wake_mesh.get_surface_count() > 0: _wake_mesh.clear_surfaces()
 		return
-	if power <= 0.05:
-		head = _trail[-1].pos
-		right = _trail[-1].right
-	_wake.set_instance_shader_parameter("head", Vector4(head.x, head.y, right.x, right.y))
-	_wake.set_instance_shader_parameter("head_power", power)
+	_wake.set_instance_shader_parameter("heads", Vector4(bow.x, bow.y, stern.x, stern.y))
+	_wake.set_instance_shader_parameter("launch", Vector3(right.x, right.y, power))
 	if changed:
 		_build_wake()
 
-## A strip of quads along the trail, WAKE_COLS points wide so it can bend over waves.
+## Two independent ribbons in one draw. UV.x encodes the ribbon and its live row.
 func _build_wake() -> void:
 	_wake_mesh.clear_surfaces()
-	if _trail.is_empty():
-		return
 	var verts := PackedVector3Array()
 	var uvs := PackedVector2Array()
 	var data := PackedFloat32Array()
 	var idx := PackedInt32Array()
-	var cols := 7 if _low else WAKE_COLS
-	for i in _trail.size() + 1:
-		var live := i == _trail.size()
-		var t := _trail[mini(i, _trail.size() - 1)]
-		for c in cols:
-			verts.append(Vector3(t.pos.x, 0.0, t.pos.y))
-			uvs.append(Vector2(1.0 if live else 0.0, float(c) / (cols - 1)))
-			data.append_array([t.right.x, t.right.y, t.born, 0.0 if i == 0 else t.power])
-			if i > 0 and c > 0:
-				var v := i * cols + c
-				idx.append_array([v - cols - 1, v - cols, v - 1, v - cols, v, v - 1])
+	for bow in [false, true]:
+		var cols := (7 if _low else 11) if bow else (3 if _low else 5)
+		for i in _trail.size() + 1:
+			var live := i == _trail.size()
+			var t := _trail[mini(i, _trail.size() - 1)]
+			var p: Vector2 = t.bow if bow else t.stern
+			var row := (2.0 if bow else 0.0) + float(live)
+			for c in cols:
+				var v := verts.size()
+				verts.append(Vector3(p.x, 0.0, p.y))
+				uvs.append(Vector2(row, float(c) / (cols - 1)))
+				data.append_array([t.right.x, t.right.y, t.born, 0.0 if i == 0 else t.power])
+				if i > 0 and c > 0:
+					idx.append_array([v - cols - 1, v - cols, v - 1, v - cols, v, v - 1])
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
 	arr[Mesh.ARRAY_VERTEX] = verts

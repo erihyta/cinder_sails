@@ -9,8 +9,8 @@ uniform vec3 tint = vec3(1.0);
 varying vec2 wp;
 varying vec2 local;
 
-// Distance aft of the stem in hull lengths. The bow wave peels off at the
-// shoulders, then meets the outer arms of the stern wake at x = -0.36 L.
+// Only the breaking lip moves with the bow. The wake carries the foam
+// away from the shoulders, starting 0.20 hull lengths aft of the stem.
 float front(float aft) {
 	float s = max(aft, 0.0);
 	return 0.048 + 0.35 * sqrt(s / 0.30) + s * mix(0.32, 0.53, motion.x);
@@ -21,7 +21,7 @@ void vertex() {
 	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
 	float aft = 0.475 - local.x;
 	float crest = 1.0 - smoothstep(0.0, 0.21, abs(abs(local.y) - front(aft)));
-	crest *= smoothstep(-0.04, 0.10, aft) * (1.0 - smoothstep(0.17, 0.82, aft));
+	crest *= smoothstep(-0.04, 0.10, aft) * (1.0 - smoothstep(0.14, 0.36, aft));
 	float lift = min(0.8, 0.20 + 0.051 * hull.y) * (motion.x + motion.y * 0.57);
 	VERTEX = on_water(wp, VIEW_MATRIX) + VIEW_MATRIX[1].xyz * crest * lift * motion.w;
 }
@@ -43,13 +43,13 @@ void fragment() {
 	float edge = z - waist;
 	float end = max(-aft, aft - 0.96);
 	float d = length(vec2(max(0.0, edge), max(0.0, end) * hull.x / hull.y));
-	float collar = 1.0 - smoothstep(0.025, 0.125 + 0.10 * speed, d + noise);
-	float shoulder = smoothstep(-0.04, 0.05, aft) * (1.0 - smoothstep(0.21, 0.8, aft));
+	float collar = 1.0 - smoothstep(0.025, 0.09 + 0.055 * speed, d + noise);
+	float shoulder = smoothstep(-0.04, 0.05, aft) * (1.0 - smoothstep(0.14, 0.36, aft));
 	float ridge = z - front(aft) + noise;
 	float bow = 1.0 - smoothstep(0.012, 0.145 + 0.075 * shoulder, abs(ridge));
-	float reach = smoothstep(-0.022, 0.04, aft) * (1.0 - smoothstep(0.70, 1.06, aft));
+	float reach = smoothstep(-0.022, 0.04, aft) * (1.0 - smoothstep(0.20, 0.37, aft));
 	float wash = (1.0 - smoothstep(-0.18, 0.14, ridge)) * reach;
-	float churn = max(collar * (0.18 + 0.50 * force + 0.21 * shoulder * speed),
+	float churn = max(collar * (0.16 + 0.26 * force + 0.43 * shoulder * speed),
 			bow * reach * (0.64 + 0.23 * shoulder) * (force + motion.y * 0.24));
 	float froth = smoothstep(0.76, 1.08, lace + churn * 0.60) * smoothstep(0.0, 0.32, churn);
 	float mist = wash * (0.15 + 0.41 * lace) * speed;
@@ -62,5 +62,5 @@ void fragment() {
 	mist = max(mist, trough * 0.38);
 	ALBEDO = mix(water, vec3(0.93, 0.99, 1.0), white) * tint * cloud_light(wp);
 	ALPHA = min(1.0, max(mist, max(froth * 0.96, lip))) * motion.w
-			* (1.0 - smoothstep(1.00, 1.09, aft)) * (1.0 - smoothstep(1.39, 1.55, z));
+			* (1.0 - smoothstep(1.00, 1.09, aft)) * (1.0 - smoothstep(0.84, 0.99, z));
 }
