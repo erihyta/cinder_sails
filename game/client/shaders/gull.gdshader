@@ -5,7 +5,7 @@ global uniform float sea_time;
 uniform vec3 tint = vec3(1.0);
 uniform float fade_near = 8.0;
 uniform float fade_far = 26.0;
-varying float opacity;
+varying flat float opacity;
 varying float shade;
 
 void vertex() {
@@ -19,7 +19,9 @@ void vertex() {
 }
 
 void fragment() {
-	// Soft skylight only. The harbour beam cannot light up a passing wing.
-	ALBEDO = pow(COLOR.rgb, vec3(2.2)) * vec3(0.92, 0.98, 1.0) * tint * shade;
+	// With MSAA a thin wing can cover a sample but miss the pixel centre.
+	// Bound extrapolated colours before pow() so they can't flare in bloom.
+	vec3 feathers = clamp(COLOR.rgb, vec3(0.0), vec3(1.0));
+	ALBEDO = pow(feathers, vec3(2.2)) * vec3(0.92, 0.98, 1.0) * tint * clamp(shade, 0.0, 1.0);
 	ALPHA = opacity;
 }
