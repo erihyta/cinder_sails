@@ -6,14 +6,17 @@ render_mode specular_schlick_ggx;
 #include "clouds.gdshaderinc"
 
 uniform sampler2D wave_tex : filter_linear_mipmap_anisotropic, repeat_enable; // rg slope, b height: a baked FFT patch
-uniform vec3 deep_color : source_color = vec3(0.016, 0.20, 0.34);
-uniform vec3 mid_color : source_color = vec3(0.012, 0.45, 0.54);
-uniform vec3 shallow_color : source_color = vec3(0.08, 0.74, 0.65);
+uniform vec3 deep_color : source_color = vec3(0.014, 0.19, 0.305);
+uniform vec3 mid_color : source_color = vec3(0.018, 0.425, 0.51);
+uniform vec3 shallow_color : source_color = vec3(0.07, 0.67, 0.58);
 uniform vec3 sand_color : source_color = vec3(0.88, 0.80, 0.57);
-uniform vec3 crest_color : source_color = vec3(0.018, 0.46, 0.57);
+uniform vec3 crest_color : source_color = vec3(0.028, 0.465, 0.535);
 uniform vec3 foam_color : source_color = vec3(0.94, 0.98, 0.98);
 uniform vec3 sky_color : source_color = vec3(0.60, 0.76, 0.86);
 uniform float storm = 0.0;
+uniform float crest_light : hint_range(0.0, 2.0) = 1.0;
+uniform float surf : hint_range(0.0, 2.0) = 1.0;
+uniform float glint : hint_range(0.0, 1.0) = 0.35;
 
 varying float whirl_mask;
 varying vec2 world_xz;
@@ -91,9 +94,13 @@ void fragment() {
 	vec3 a = chop(p, vec2(0.80, 0.60), 71.0, 3.1);
 	vec3 b = chop(p, vec2(0.97, -0.26), 27.0, 2.0);
 	vec3 c = chop(p, vec2(0.42, 0.91), 9.5, 1.2) * near;
-	float rough = 0.78 + storm * 0.88;
-	vec2 fine = (a.xy * 0.34 + b.xy * 0.25 + c.xy * 0.20) * rough * mix(1.0, 0.45, far);
-	vec2 slope = wave_slope * 1.35 + fine;
+	// Keep long swells readable through the ripples. Short chop catches
+	// the breeze in patches, leaving occasional smooth lanes between them.
+	float patches = texture(sea_tex, p / 410.0 + vec2(sea_time * 0.0011, 0.0)).b;
+	float breeze = smoothstep(0.22, 0.78, patches + a.z * 0.25);
+	float rough = mix(0.64, 0.94, breeze) + storm * 0.80;
+	vec2 fine = (a.xy * 0.31 + b.xy * 0.21 + c.xy * 0.18) * rough * mix(1.0, 0.45, far);
+	vec2 slope = wave_slope * 1.43 + fine;
 	vec4 vortex = vec4(0.0);
 	vec3 streaks = vec3(0.0);
 	if (whirl_mask > 0.0) {
@@ -118,12 +125,14 @@ void fragment() {
 
 	vec4 s1 = texture(sea_tex, p / 23.0 + vec2(sea_time * 0.010, sea_time * 0.006) + fine * 0.05);
 	vec4 s2 = texture(sea_tex, p.yx / 9.0 - vec2(sea_time * 0.012, 0.0) + fine * 0.08);
-	float patches = texture(sea_tex, p / 410.0 + vec2(sea_time * 0.0011, 0.0)).b;
 
-	// Colour from depth, bent by the ripples.
-	float bed = seabed_at(p + fine * 6.5);
-	float depth = max(0.0, -bed);
-	float t = clamp(depth / 11.0, 0.0, 1.0);
+	// Refraction increases with water depth. At the beach the wash and
+	// sand stay registered to the shore, even under a steep wave.
+	float floor_depth = -seabed_at(p);
+	float bed = seabed_at(p + fine * mix(0.55, 6.2, smoothstep(0.0, 6.0, floor_depth)));
+	float depth = max(0.0, crest * 0.52 - bed);
+	float facing = clamp(dot(NORMAL, VIEW), 0.0, 1.0);
+	float t = clamp(depth / (9.25 + 2.75 * facing), 0.0, 1.0);
 	vec3 col = mix(shallow_color, mid_color, smoothstep(0.06, 0.55, t));
 	col = mix(col, deep_color, smoothstep(0.42, 1.0, t));
 	// Reefs: dark coral heads on the shelf, seen through the water.
@@ -132,36 +141,43 @@ void fragment() {
 	col = mix(col, vec3(0.012, 0.085, 0.095), reef * 0.75);
 	// Sunlit sand with caustics in the last couple of metres.
 	float clear = 1.0 - smoothstep(0.0, 2.4, depth);
-	col = mix(col, sand_color * 0.86, clear * 0.55);
+	col = mix(col, sand_color * 0.86, clear * 0.45);
 	float net = texture(sea_tex, p / 26.0 + vec2(sea_time * 0.018, 0.0)).a * texture(sea_tex, p.yx / 21.0 + vec2(0.0, sea_time * 0.021)).a;
-	col += vec3(0.95, 1.0, 0.85) * net * 0.94 * (1.0 - smoothstep(0.8, 6.5, depth)) * (1.0 - night) * near;
+	col += vec3(0.95, 1.0, 0.85) * net * 1.06 * (1.0 - smoothstep(0.8, 6.5, depth)) * (1.0 - night) * (1.0 - storm) * near;
 
-	// Slow variation, and light glowing through the upper part of each swell.
-	col *= mix(0.70, 1.19, patches);
-	// Broad underwater streaks follow the swell beneath the fine ripples.
-	float satin = smoothstep(0.36, 0.8, s1.b * 0.4 + patches * 0.6 + crest * 0.13);
-	col += vec3(0.0, 0.038, 0.037) * satin * t * (1.0 - storm);
+	// Light through a moving wave face, strongest just under the crest.
 	float lift = crest / max(sea_state, 0.2) + (a.z + b.z * 0.6) * 0.55;
-	col = mix(col, crest_color, smoothstep(0.15, 1.75, lift) * 0.42 * t);
-	col *= mix(1.0, 0.90, (1.0 - smoothstep(-1.3, 0.0, lift)) * t);
+	float face = dot(wave_slope + fine * 0.28, vec2(0.8, 0.6));
+	float glass = smoothstep(0.02, 1.45, lift - 1.96 * face + (s1.b - 0.5) * 0.43);
+	float transmission = glass * (0.32 + 0.15 * patches) * t * mix(1.0, 0.43, storm);
+	col *= mix(0.73, 1.16, patches) * mix(0.79, 1.0, smoothstep(-1.4, 0.18, lift));
+	col += vec3(0.0, 0.012, 0.024) * t * smoothstep(-0.62, 0.58, s1.b - 0.5 + lift * 0.43);
+	col = mix(col, crest_color, clamp(transmission * crest_light, 0.0, 1.0));
+	col = mix(col, col * vec3(0.84, 0.84, 0.91), storm);
 
-	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 4.0);
-	col = mix(col, sky_color, clamp(fres * 0.75, 0.0, 0.75));
+	// Break sky reflection into long ribbons at grazing angles.
+	float fres = pow(1.0 - facing, 4.0);
+	float reflected = fres * (0.51 + 0.22 * s1.b);
+	col = mix(col, sky_color, reflected);
 
-	// Whitecaps break on the steep tops only, thickest first, and trail into lace.
-	float lace = s1.r * 0.62 + s2.r * 0.38;
-	float breaking = lift * 0.50 + dot(fine, vec2(0.8, 0.6)) * 0.9 + (patches - 0.5) * 0.55 + storm * 0.42 - 0.62;
-	float cap = smoothstep(0.0, 0.55, breaking);
-	float foam = smoothstep(1.0 - cap * 0.75, 1.12 - cap * 0.55, lace) * smoothstep(0.0, 0.12, cap);
-	foam = max(foam, smoothstep(0.80, 0.97, lace) * smoothstep(-0.30, 0.15, breaking) * 0.35);
+	// Breakers form on the travelling front of a wave. Frayed foam persists
+	// down its back, with the finer bubbles disappearing before the next swell.
+	float lace = s1.r * 0.56 + s2.r * 0.44;
+	float breaking = lift * 0.53 - face * 1.32 + (patches - 0.5) * 0.39 + storm * 0.42 - 0.54;
+	float cap = smoothstep(0.0, 0.69, breaking);
+	float foam = smoothstep(0.91 - cap * 0.6, 1.12 - cap * 0.54, lace) * cap;
+	float flecks = smoothstep(0.61, 0.9, s1.g * 0.36 + s2.r * 0.44 + s1.b * 0.20);
+	foam += flecks * smoothstep(0.32, 1.41, lift) * (0.24 + 0.30 * storm);
 
-	// Shore: a wash that climbs and drains, then rolling lines that thin out to sea.
-	float wash = -seabed_at(p) + crest * 0.30 + sin(sea_time * 0.55 + patches * 9.0 + s1.b * 2.0) * 0.16;
-	float ring = fract(wash * 0.44 + sea_time * 0.14 + s1.b * 0.46 + s2.b * 0.16);
-	float line = smoothstep(0.42, 0.89, ring) * (1.0 - smoothstep(0.89, 1.0, ring));
-	float shore = 1.0 - smoothstep(0.6, 6.0, wash);
-	foam = max(foam, smoothstep(0.62, 0.95, lace * 0.62 + line * 0.55) * shore);
-	foam = max(foam, (1.0 - smoothstep(0.08, 0.61, wash + (lace - 0.5) * 0.85)) * (0.39 + lace * 0.78));
+	// A retreating band of bubbles behind a narrow advancing breaker.
+	float wash = floor_depth + crest * 0.42 + sin(sea_time * 0.55 + patches * 9.0 + s1.b * 2.0) * 0.17;
+	float phase = wash * 0.37 + sea_time * 0.17 + s1.b * 0.26 + s2.g * 0.08;
+	float edge = fract(phase);
+	float line = smoothstep(0.42, 0.88, edge) * (1.0 - smoothstep(0.88, 1.0, edge));
+	float shore = 1.0 - smoothstep(0.45, 5.6, wash);
+	float breaker = smoothstep(0.62, 0.92, lace * 0.63 + line * 0.56);
+	float fizz = (1.0 - smoothstep(0.03, 0.87, wash + (lace - 0.5) * 0.73)) * (0.28 + lace * 0.83);
+	foam = max(foam, max(fizz, breaker * shore) * surf);
 
 	if (vortex.w > 0.0) {
 		float r = length(vortex.xy);
@@ -171,11 +187,12 @@ void fragment() {
 		foam = mix(foam, clamp(streaks.x, 0.0, 1.0), vortex.w);
 	}
 
-	foam = max(foam, drops.z);
+	foam = clamp(max(foam, drops.z), 0.0, 1.0);
 	float light = cloud_light(p);
 	ALBEDO = mix(col, foam_color, foam * 0.94) * light;
-	ROUGHNESS = mix(mix(0.235, 0.36, far), 0.9, foam);
+	float water_roughness = mix(0.23, 0.29, breeze) + 0.05 * storm;
+	ROUGHNESS = mix(mix(water_roughness, 0.39, far), 0.9, foam);
 	float eye = vortex.w * (1.0 - smoothstep(0.0, 0.26, length(vortex.xy)));
-	SPECULAR = mix(0.43, 0.1, foam) * light * (1.0 - eye);
+	SPECULAR = mix(glint, 0.1, foam) * light * (1.0 - eye);
 	EMISSION = col * mix(0.10, 0.055, night) * (1.0 - foam);
 }
